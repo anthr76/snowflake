@@ -10,6 +10,7 @@
     ./ghostty.nix
     ./chat
     ./agentic-coding.nix
+    ./hermes.nix
   ];
 
   home.packages = with pkgs; [
