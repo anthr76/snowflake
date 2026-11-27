@@ -5,6 +5,7 @@
   inputs,
   ...
 }: {
+  imports = [../ups/client.nix];
   sops.secrets = {
     qgr1-ca = {
       sopsFile = ../../../../secrets/users.yaml;

@@ -7,6 +7,7 @@
   imports = [
     ../../personalities/server/default.nix
     ../../personalities/server/tailscale.nix
+    ../../personalities/server/ups/server.nix
     ../../personalities/base
     ./disks.nix
     inputs.disko.nixosModules.disko
@@ -159,24 +160,27 @@
         # sw-access-1 .30. With the old default pool (.20-.240) Kea leased .20 to
         # worker-4's BMC and fought sw-core-1 for it.
         dhcpPool = "10.20.99.100 - 10.20.99.240";
+        # BMC <-> host mapping verified from each host via local IPMI
+        # (`ipmitool lan print 1`), 2026-11-27. Host ID = onboard NIC MAC
+        # (also the k8s node systemUUID suffix) or, for HP, the iLO serial.
         staticReservations = [
           {
-            hostname = "worker-3-bmc";
+            hostname = "worker-3-bmc"; # host: worker-3 (onboard d0:50:99:de:fb:8b)
             mac = "d0:50:99:f4:37:1b";
             ip = "10.20.99.21";
           }
           {
-            hostname = "worker-2-bmc";
+            hostname = "worker-2-bmc"; # host: worker-2 (onboard d0:50:99:de:fa:97)
             mac = "d0:50:99:f4:37:4e";
             ip = "10.20.99.22";
           }
           {
-            hostname = "worker-1-bmc";
+            hostname = "worker-1-bmc"; # host: worker-1 (onboard d0:50:99:de:fa:93)
             mac = "d0:50:99:f4:37:4d";
             ip = "10.20.99.23";
           }
           {
-            hostname = "worker-4-bmc";
+            hostname = "worker-4-bmc"; # host: worker-4 (onboard d0:50:99:de:8e:83)
             mac = "d0:50:99:f3:f5:0f";
             ip = "10.20.99.24";
           }
@@ -191,7 +195,7 @@
             ip = "10.20.99.31";
           }
           {
-            hostname = "worker-5-bmc";
+            hostname = "worker-5-bmc"; # host: worker-5 (HP DL360 Gen9 iLO, serial CZJ8110KSD)
             mac = "98:f2:b3:33:c8:b2";
             ip = "10.20.99.41";
           }
@@ -210,6 +214,27 @@
         name = "cluster-0-external-gateway";
         type = "A";
         value = "10.45.0.43";
+      }
+      # MikroTik switches: static management IPs (VLAN 99), so no DDNS.
+      {
+        name = "sw-core-2";
+        type = "A";
+        value = "10.20.99.10";
+      }
+      {
+        name = "sw-2";
+        type = "A";
+        value = "10.20.99.15";
+      }
+      {
+        name = "sw-core-1";
+        type = "A";
+        value = "10.20.99.20";
+      }
+      {
+        name = "sw-access-1";
+        type = "A";
+        value = "10.20.99.30";
       }
     ];
   };

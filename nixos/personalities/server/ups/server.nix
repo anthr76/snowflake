@@ -1,0 +1,182 @@
+# NUT server on fw1 for the qgr1 UPS: APC Smart-UPS 3000 behind an AP9641
+# network management card (10.20.99.31, SNMPv1 read-only, answers fw1 only).
+#
+# - upsd serves the UPS to the workers on 192.168.8.1:3493 (vlan8, trusted).
+# - fw1's own upsmon is the primary but never powers fw1 off: the router stays
+#   up until the battery is exhausted. POWERDOWNFLAG is disabled so a stale
+#   flag can never make a later fw1 reboot cut the UPS output.
+# - ups-bmc-watch (every 30s):
+#     * 8 min on battery: force-powers-off any worker that is still up
+#       (workers start shutting down at 3 min and are forced off by ~6 min, see ups/client.nix).
+#     * Mains back for 2 min after an outage: powers on any worker whose BMC
+#       reports it off. Needed because the UPS never cut power, so the BIOS
+#       "power on after AC loss" setting does not fire.
+#   BMC <-> host mapping verified via local IPMI on each host (2026-11-27).
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  sopsFile = ../../../../secrets/ups.yaml;
+
+  # name = [ host-ip bmc-ip bmc-user ]  (all IPMI over LAN; iLO accepts IPMI too)
+  workers = {
+    worker-1 = ["192.168.8.20" "10.20.99.23" "admin"];
+    worker-2 = ["192.168.8.62" "10.20.99.22" "admin"];
+    worker-3 = ["192.168.8.61" "10.20.99.21" "admin"];
+    worker-4 = ["192.168.8.41" "10.20.99.24" "admin"];
+    worker-5 = ["192.168.8.144" "10.20.99.41" "Administrator"];
+  };
+  workerLines = lib.concatStringsSep "\n" (lib.mapAttrsToList (n: v: "${n} ${lib.concatStringsSep " " v}") workers);
+
+  bmcWatch = pkgs.writeShellApplication {
+    name = "ups-bmc-watch";
+    runtimeInputs = with pkgs; [coreutils gnugrep iputils ipmitool nut util-linux];
+    text = ''
+      state=/var/lib/ups-bmc
+      mkdir -p "$state"
+      now=$(date +%s)
+      status=$(upsc apc@127.0.0.1 ups.status 2>/dev/null || true)
+      asrock_pw=$(cat ${config.sops.secrets.bmc-asrock-password.path})
+      ilo_pw=$(cat ${config.sops.secrets.bmc-ilo-password.path})
+
+      power() { # power <bmc-ip> <bmc-user> <status|on|off>
+        pw=$asrock_pw
+        [ "$2" = Administrator ] && pw=$ilo_pw
+        ipmitool -I lanplus -C 3 -H "$1" -U "$2" -P "$pw" -N 3 -R 2 chassis power "$3"
+      }
+
+      case "$status" in
+        *OB*)
+          [ -f "$state/onbatt" ] || echo "$now" > "$state/onbatt"
+          rm -f "$state/online"
+          since=$(( now - $(cat "$state/onbatt") ))
+          if [ "$since" -ge 480 ]; then
+            while read -r name host bmc user; do
+              if ping -c 1 -W 1 "$host" >/dev/null 2>&1; then
+                logger -t ups-bmc-watch "$name still up after $since s on battery: forcing power off via $bmc"
+                power "$bmc" "$user" off || true
+              fi
+            done <<< "${workerLines}"
+          fi
+          ;;
+        *OL*)
+          if [ -f "$state/onbatt" ]; then
+            [ -f "$state/online" ] || echo "$now" > "$state/online"
+            if [ $(( now - $(cat "$state/online") )) -ge 120 ]; then
+              while read -r name host bmc user; do
+                if power "$bmc" "$user" status 2>/dev/null | grep -qi "is off"; then
+                  logger -t ups-bmc-watch "mains restored: powering on $name via $bmc"
+                  power "$bmc" "$user" on || true
+                fi
+              done <<< "${workerLines}"
+              rm -f "$state/onbatt" "$state/online"
+            fi
+          fi
+          ;;
+      esac
+    '';
+  };
+in {
+  sops.secrets = {
+    ups-snmp-community = {inherit sopsFile;};
+    upsmon-primary-password = {inherit sopsFile;};
+    upsmon-secondary-password = {inherit sopsFile;};
+    bmc-asrock-password = {inherit sopsFile;};
+    bmc-ilo-password = {inherit sopsFile;};
+  };
+
+  # ups.conf carries the SNMP community, so it is rendered by sops (root only)
+  # instead of the module's world-readable store file.
+  sops.templates."nut-ups.conf" = {
+    content = ''
+      maxstartdelay = 45
+
+      [apc]
+        driver = snmp-ups
+        port = 10.20.99.31
+        desc = "APC Smart-UPS 3000 (AP9641 NMC)"
+        mibs = apcc
+        snmp_version = v1
+        community = ${config.sops.placeholder.ups-snmp-community}
+        pollfreq = 15
+    '';
+    restartUnits = ["upsdrv.service"];
+  };
+  environment.etc."nut/ups.conf".source = lib.mkForce config.sops.templates."nut-ups.conf".path;
+
+  power.ups = {
+    enable = true;
+    mode = "netserver";
+    # Declared so upsd/upsmon know the UPS name; the real config is the template above.
+    ups.apc = {
+      driver = "snmp-ups";
+      port = "10.20.99.31";
+      description = "APC Smart-UPS 3000 (AP9641 NMC)";
+    };
+    upsd.listen = [
+      {address = "127.0.0.1";}
+      {address = "192.168.8.1";}
+    ];
+    users = {
+      upsmon-primary = {
+        passwordFile = config.sops.secrets.upsmon-primary-password.path;
+        upsmon = "primary";
+      };
+      upsmon-secondary = {
+        passwordFile = config.sops.secrets.upsmon-secondary-password.path;
+        upsmon = "secondary";
+      };
+    };
+    upsmon = {
+      monitor.apc = {
+        system = "apc@127.0.0.1";
+        powerValue = 1;
+        user = "upsmon-primary";
+        passwordFile = config.sops.secrets.upsmon-primary-password.path;
+        type = "primary";
+      };
+      settings = {
+        # fw1 is the router: it stays up until the battery is empty.
+        SHUTDOWNCMD = "${pkgs.util-linux}/bin/logger -t upsmon 'FSD: workers are shutting down; fw1 stays up'";
+        POWERDOWNFLAG = lib.mkForce null;
+        NOTIFYFLAG = [
+          ["ONBATT" "SYSLOG+WALL"]
+          ["ONLINE" "SYSLOG+WALL"]
+          ["LOWBATT" "SYSLOG+WALL"]
+          ["FSD" "SYSLOG+WALL"]
+          ["COMMBAD" "SYSLOG"]
+          ["COMMOK" "SYSLOG"]
+          ["REPLBATT" "SYSLOG"]
+        ];
+      };
+    };
+    schedulerRules = toString (pkgs.writeText "upssched.conf" "");
+  };
+
+  systemd.services.ups-bmc-watch = {
+    description = "Force off / power on qgr1 workers around UPS outages";
+    after = ["upsd.service" "upsdrv.service"];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = lib.getExe bmcWatch;
+    };
+  };
+  systemd.timers.ups-bmc-watch = {
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnBootSec = "1min";
+      OnUnitActiveSec = "30s";
+      AccuracySec = "5s";
+    };
+  };
+
+  # Prometheus metrics for the UPS (scraped from the cluster over vlan8).
+  services.prometheus.exporters.nut = {
+    enable = true;
+    listenAddress = "192.168.8.1";
+    port = 9199;
+    nutServer = "127.0.0.1";
+  };
+}
