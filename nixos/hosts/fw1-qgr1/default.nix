@@ -30,7 +30,10 @@
     };
     udevRules = ''
       SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d5", NAME="lan"
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wan"
+      # The original WAN port (20:7c:14:f8:4a:d0) is blown; WAN moved to the
+      # spare port next to lan. Keep the dead port renamed so it never claims "wan".
+      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d4", NAME="wan"
+      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wandead"
       SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d1", NAME="oob"
     '';
     enableLan = true;
