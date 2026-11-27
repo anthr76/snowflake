@@ -5,7 +5,7 @@
 }: {
   imports = [
     ./vscode
-    ./goland.nix
+    #./goland.nix
     ./fonts.nix
     ./wezterm.nix
     ./chromium.nix
@@ -18,12 +18,14 @@
     ./wayland-wm/kde
     ./obs.nix
     ./agentic-coding.nix
+    ./hermes.nix
     ./ghostty.nix
     ./halloy.nix
     ./syncthing.nix
   ];
   home.packages = with pkgs; [
-    moonlight-qt
+    # Currently Broken
+    #moonlight-qt
     syncthing
     system76-keyboard-configurator
     uhk-agent

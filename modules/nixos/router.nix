@@ -1314,42 +1314,6 @@ in {
       useRoutingFeatures = "both";
     };
 
-    # Configure Kea Control Agent
-    services.kea.ctrl-agent = {
-      enable = true;
-      settings = {
-        http-host = "127.0.0.1";
-        http-port = 8000;
-
-        control-sockets = {
-          dhcp4 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp4-ctrl-socket";
-          };
-          dhcp6 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp6-ctrl-socket";
-          };
-          d2 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp-ddns-ctrl-socket";
-          };
-        };
-
-        loggers = [
-          {
-            name = "kea-ctrl-agent";
-            output_options = [
-              {
-                output = "stdout";
-              }
-            ];
-            severity = "INFO";
-          }
-        ];
-      };
-    };
-
     # Configure DHCP
     services.kea.dhcp4 = {
       enable = true;
@@ -1849,9 +1813,14 @@ in {
           };
         ''}
 
-        # Tailscale
+        # Tailscale. `forward only`: never fall back to the global forwarders.
+        # With the default `forward first`, a lookup made before tailscaled is
+        # up (e.g. right after a power cut) went to public DNS, got NXDOMAIN,
+        # and BIND cached it, leaving every kubelet unable to find the API
+        # server until the cache was flushed. Now it SERVFAILs and retries.
         zone "mole-bowfin.ts.net" {
             type forward;
+            forward only;
             forwarders { 100.100.100.100; };
         };
         ${concatStringsSep "\n" (mapAttrsToList (zone: config: ''
@@ -2051,18 +2020,24 @@ in {
     # Configure additional services
     services.avahi = {
       enable = true;
-      reflector = false;
       nssmdns4 = true;
       nssmdns6 = true;
-      ipv4 = true;
-      ipv6 = cfg.ipv6.enable;
-      publish.enable = true;
-      publish.addresses = true;
-      publish.workstation = false;
-      allowInterfaces =
-        map (vlan: "vlan${toString vlan.id}") (filter (v: v.enabled) cfg.vlans)
-        ++ optional cfg.enableOob cfg.oobInterface
-        ++ optional cfg.enableLan cfg.lanInterface;
+      settings = {
+        server = {
+          use-ipv4 = true;
+          use-ipv6 = cfg.ipv6.enable;
+          allow-interfaces =
+            map (vlan: "vlan${toString vlan.id}") (filter (v: v.enabled) cfg.vlans)
+            ++ optional cfg.enableOob cfg.oobInterface
+            ++ optional cfg.enableLan cfg.lanInterface;
+        };
+        publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+          publish-workstation = false;
+        };
+        reflector.enable-reflector = false;
+      };
     };
 
     services.miniupnpd = {
@@ -2077,8 +2052,77 @@ in {
         ++ cfg.miniupnpdExtraInterfaces;
     };
 
-    # Ensure miniupnpd waits for network interfaces and NAT to be ready
-    systemd.services.miniupnpd = {
+    # The oob port is an emergency port that normally has no cable. Kea retries
+    # opening sockets only for a bounded time after start (see
+    # service-sockets-max-retries), then gives up on oob for good, so plugging a
+    # laptop in later got no DHCP. Watch oob's carrier and restart Kea when it comes
+    # up, once dhcpcd has put the static address on it.
+    systemd.services.kea-oob-carrier = mkIf cfg.enableOob {
+      description = "Restart Kea DHCPv4 when the oob port gains carrier";
+      after = ["kea-dhcp4-server.service"];
+      wantedBy = ["multi-user.target"];
+      path = [pkgs.iproute2 pkgs.gnugrep pkgs.coreutils config.systemd.package];
+      script = ''
+        up=0
+        ip -o monitor link | while read -r line; do
+          case "$line" in *": ${cfg.oobInterface}:"*) ;; *) continue ;; esac
+          if [[ "$line" == *LOWER_UP* ]]; then
+            [ "$up" = 1 ] && continue
+            up=1
+            # Wait for dhcpcd to assign ${cfg.oobAddress}, then let Kea reopen sockets.
+            for _ in $(seq 1 30); do
+              ip -4 -o addr show dev ${cfg.oobInterface} | grep -q "${cfg.oobAddress}/" && break
+              sleep 1
+            done
+            echo "${cfg.oobInterface} has carrier; restarting kea-dhcp4-server"
+            systemctl try-restart kea-dhcp4-server.service
+          elif [[ "$line" == *NO-CARRIER* ]]; then
+            up=0
+          fi
+        done
+      '';
+      serviceConfig = {
+        Restart = "always";
+        RestartSec = 5;
+      };
+    };
+
+    # Ensure miniupnpd waits for network interfaces and NAT to be ready.
+    #
+    # Run the nftables build of miniupnpd. The nixpkgs module only picks it when
+    # networking.nftables.enable is set; otherwise it uses the iptables build, which
+    # links legacy libiptc and dies with "iptables who?" on kernels without the
+    # legacy ip_tables modules (the stock 6.18 kernel ships none). Our iptables
+    # firewall is iptables-nft, so a native `inet miniupnpd` table coexists with it
+    # in nf_tables. Forwarded DNAT traffic is accepted by the existing FORWARD path,
+    # same as networking.nat port forwards.
+    systemd.services.miniupnpd = let
+      mupnp = config.services.miniupnpd;
+      nft = "${pkgs.nftables}/bin/nft";
+      nftRuleset = pkgs.writeText "miniupnpd.nft" ''
+        table inet miniupnpd {
+          chain miniupnpd {}
+          chain prerouting_miniupnpd {
+            type nat hook prerouting priority dstnat; policy accept;
+          }
+          chain postrouting_miniupnpd {
+            type nat hook postrouting priority srcnat; policy accept;
+          }
+        }
+      '';
+      configFile = pkgs.writeText "miniupnpd-nft.conf" ''
+        ext_ifname=${mupnp.externalInterface}
+        enable_natpmp=${boolToYesNo mupnp.natpmp}
+        enable_upnp=${boolToYesNo mupnp.upnp}
+        ${concatMapStrings (ip: "listening_ip=${ip}\n") mupnp.internalIPs}
+        upnp_table_name=miniupnpd
+        upnp_nat_table_name=miniupnpd
+        ${mupnp.appendConfig}
+      '';
+      cleanup = pkgs.writeShellScript "miniupnpd-nft-cleanup" ''
+        ${nft} delete table inet miniupnpd 2>/dev/null || true
+      '';
+    in {
       after = [
         "network-online.target"
         "firewall.service"
@@ -2087,9 +2131,15 @@ in {
       wants = [
         "network-online.target"
       ];
-      # Add a delay to ensure all interfaces and NAT rules are ready
       serviceConfig = {
-        ExecStartPre = "${pkgs.coreutils}/bin/sleep 15";
+        # Delay so all interfaces and NAT rules are ready, then (re)create our table.
+        ExecStartPre = [
+          "${pkgs.coreutils}/bin/sleep 15"
+          cleanup
+          "${nft} -f ${nftRuleset}"
+        ];
+        ExecStart = mkForce "${pkgs.miniupnpd-nftables}/bin/miniupnpd -f ${configFile}";
+        ExecStopPost = cleanup;
       };
     };
 

@@ -5,7 +5,7 @@ This is a **Nix Flake-based system configuration** that manages both NixOS syste
 ## Architecture Overview
 
 - **`flake.nix`**: Central entry point defining inputs, outputs, and system configurations
-- **`nixos/hosts/`**: Machine-specific NixOS configurations (f80, lattice, octo, routers, etc.)
+- **`nixos/hosts/`**: Machine-specific NixOS configurations (f80, routers, etc.)
 - **`home-manager/hosts/`**: User environment configurations per machine
 - **`personalities/`**: Reusable configuration modules organized by purpose:
   - `base/`: Core system settings (SSH, networking, users, SOPS secrets)

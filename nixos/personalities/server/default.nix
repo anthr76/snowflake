@@ -36,11 +36,14 @@
     may be monitored if unauthorized usage is suspected.
   '';
   services.openssh.settings.Banner = "/etc/ssh/banner";
-  boot.kernelPackages = pkgs.cachyosKernels.linuxPackages-cachyos-server;
-  services.scx = {
+  boot.kernelPackages = pkgs.linuxPackages;
+  services.scx-loader = {
     enable = true;
-    scheduler = "scx_bpfland";
-    extraArgs = ["-p"];
+    config = {
+      default_sched = "scx_bpfland";
+      default_mode = "Auto";
+      scheds.scx_bpfland.auto_mode = ["-p"];
+    };
   };
   systemd = {
     enableEmergencyMode = false;

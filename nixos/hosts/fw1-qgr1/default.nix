@@ -30,7 +30,10 @@
     };
     udevRules = ''
       SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d5", NAME="lan"
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wan"
+      # The original WAN port (20:7c:14:f8:4a:d0) is blown; WAN moved to the
+      # spare port next to lan. Keep the dead port renamed so it never claims "wan".
+      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d4", NAME="wan"
+      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wandead"
       SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d1", NAME="oob"
     '';
     enableLan = true;
@@ -151,6 +154,48 @@
         name = "management";
         subnet = "10.20.99.0/24";
         router = "10.20.99.1";
+        # .2-.99 is for static and reserved addresses. The MikroTik switches set
+        # theirs statically on the switch: sw-core-2 .10, sw-2 .15, sw-core-1 .20,
+        # sw-access-1 .30. With the old default pool (.20-.240) Kea leased .20 to
+        # worker-4's BMC and fought sw-core-1 for it.
+        dhcpPool = "10.20.99.100 - 10.20.99.240";
+        staticReservations = [
+          {
+            hostname = "worker-3-bmc";
+            mac = "d0:50:99:f4:37:1b";
+            ip = "10.20.99.21";
+          }
+          {
+            hostname = "worker-2-bmc";
+            mac = "d0:50:99:f4:37:4e";
+            ip = "10.20.99.22";
+          }
+          {
+            hostname = "worker-1-bmc";
+            mac = "d0:50:99:f4:37:4d";
+            ip = "10.20.99.23";
+          }
+          {
+            hostname = "worker-4-bmc";
+            mac = "d0:50:99:f3:f5:0f";
+            ip = "10.20.99.24";
+          }
+          {
+            hostname = "basement-ap";
+            mac = "18:e8:29:99:87:9d";
+            ip = "10.20.99.25";
+          }
+          {
+            hostname = "ups";
+            mac = "28:29:86:a8:35:de";
+            ip = "10.20.99.31";
+          }
+          {
+            hostname = "worker-5-bmc";
+            mac = "98:f2:b3:33:c8:b2";
+            ip = "10.20.99.41";
+          }
+        ];
       }
       {
         id = 101;

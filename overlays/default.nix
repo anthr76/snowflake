@@ -4,14 +4,14 @@
   inputs,
 }: {
   # For every flake input, aliases 'pkgs.inputs.${flake}' to
-  # 'inputs.${flake}.packages.${pkgs.system}' or
-  # 'inputs.${flake}.legacyPackages.${pkgs.system}'
+  # 'inputs.${flake}.packages.${pkgs.stdenv.hostPlatform.system}' or
+  # 'inputs.${flake}.legacyPackages.${pkgs.stdenv.hostPlatform.system}'
   flake-inputs = final: _: {
     inputs =
       builtins.mapAttrs (
         _: flake: let
-          legacyPackages = (flake.legacyPackages or {}).${final.system} or {};
-          packages = (flake.packages or {}).${final.system} or {};
+          legacyPackages = (flake.legacyPackages or {}).${final.stdenv.hostPlatform.system} or {};
+          packages = (flake.packages or {}).${final.stdenv.hostPlatform.system} or {};
         in
           if legacyPackages != {}
           then legacyPackages
@@ -19,10 +19,10 @@
       )
       inputs;
   };
-  # Adds pkgs.stable == inputs.nixpkgs-stable.legacyPackages.${pkgs.system}
+  # Adds pkgs.stable == inputs.nixpkgs-stable.legacyPackages.${pkgs.stdenv.hostPlatform.system}
   # TODO: This doesn't work?
   stable = final: _: {
-    stable = inputs.nixpkgs-stable.legacyPackages.${final.system};
+    stable = inputs.nixpkgs-stable.legacyPackages.${final.stdenv.hostPlatform.system};
   };
 
   # This one brings our custom packages from the 'pkgs' directory
@@ -67,6 +67,19 @@
 
     direnv = prev.direnv.overrideAttrs (_: {
       doCheck = false;
+    });
+
+    # nixpkgs removed buildGo125Module when Go 1.25 went end-of-life; sops-nix
+    # still asks for it by name.
+    buildGo125Module = prev.buildGoModule;
+
+    steam-unwrapped = prev.steam-unwrapped.overrideAttrs (old: {
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace Makefile \
+            --replace-fail "install-appdata install-apt-source" "install-appdata"
+        '';
     });
 
     # Hehe I'm in danger

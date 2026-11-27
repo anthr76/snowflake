@@ -5,11 +5,12 @@
 }: {
   imports = [
     ./vscode
-    ./goland.nix
+    #./goland.nix
     ./fonts.nix
     ./ghostty.nix
     ./chat
     ./agentic-coding.nix
+    ./hermes.nix
   ];
 
   home.packages = with pkgs; [
