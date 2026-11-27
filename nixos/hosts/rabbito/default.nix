@@ -91,7 +91,7 @@
 
   nix.settings.auto-optimise-store = false;
   nix.optimise.automatic = false;
-  services.scx.enable = lib.mkForce false;
+  services.scx-loader.enable = lib.mkForce false;
 
   networking.firewall.trustedInterfaces = ["tailscale0"];
 }

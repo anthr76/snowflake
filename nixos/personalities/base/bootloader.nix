@@ -10,7 +10,6 @@
     };
     initrd = {
       enable = true;
-      systemd.enable = true;
       systemd.emergencyAccess = true;
       supportedFilesystems = ["btrfs"];
     };

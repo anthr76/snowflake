@@ -1314,42 +1314,6 @@ in {
       useRoutingFeatures = "both";
     };
 
-    # Configure Kea Control Agent
-    services.kea.ctrl-agent = {
-      enable = true;
-      settings = {
-        http-host = "127.0.0.1";
-        http-port = 8000;
-
-        control-sockets = {
-          dhcp4 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp4-ctrl-socket";
-          };
-          dhcp6 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp6-ctrl-socket";
-          };
-          d2 = {
-            socket-type = "unix";
-            socket-name = "/run/kea/dhcp-ddns-ctrl-socket";
-          };
-        };
-
-        loggers = [
-          {
-            name = "kea-ctrl-agent";
-            output_options = [
-              {
-                output = "stdout";
-              }
-            ];
-            severity = "INFO";
-          }
-        ];
-      };
-    };
-
     # Configure DHCP
     services.kea.dhcp4 = {
       enable = true;
