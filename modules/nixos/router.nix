@@ -1813,9 +1813,14 @@ in {
           };
         ''}
 
-        # Tailscale
+        # Tailscale. `forward only`: never fall back to the global forwarders.
+        # With the default `forward first`, a lookup made before tailscaled is
+        # up (e.g. right after a power cut) went to public DNS, got NXDOMAIN,
+        # and BIND cached it, leaving every kubelet unable to find the API
+        # server until the cache was flushed. Now it SERVFAILs and retries.
         zone "mole-bowfin.ts.net" {
             type forward;
+            forward only;
             forwarders { 100.100.100.100; };
         };
         ${concatStringsSep "\n" (mapAttrsToList (zone: config: ''

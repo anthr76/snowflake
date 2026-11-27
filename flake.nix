@@ -19,7 +19,6 @@
     impermanence.url = "github:nix-community/impermanence";
     nixpkgs-pr-169155.url = "github:nixos/nixpkgs?ref=2f0d2186cf8c98279625db83b527b1091107c61c";
     nixpkgs-pr-269415.url = "github:nixos/nixpkgs?ref=f4e7e4a19bb2ec8738caf0154ca2943776fca32b";
-    jovian-nixos.url = "github:Jovian-Experiments/Jovian-NixOS";
     nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel";
     nix-cachyos-kernel.inputs.nixpkgs.follows = "nixpkgs";
     proton-cachyos.url = "github:powerofthe69/proton-cachyos-nix";
@@ -77,7 +76,6 @@
     nixpkgs,
     home-manager,
     hardware,
-    jovian-nixos,
     nix-github-actions,
     nix-flatpak,
     catppuccin,
@@ -170,33 +168,12 @@
           inputs.nixos-facter-modules.nixosModules.facter
         ];
       };
-      "octo" = lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        modules = [
-          ./nixos/hosts/octo
-          inputs.nixos-facter-modules.nixosModules.facter
-        ];
-      };
-      "cdgc" = lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        modules = [
-          ./nixos/hosts/cdgc
-        ];
-      };
       "f80" = lib.nixosSystem {
         specialArgs = {inherit inputs outputs;};
         modules = [
           ./nixos/hosts/f80
           nix-flatpak.nixosModules.nix-flatpak
           inputs.nixos-facter-modules.nixosModules.facter
-        ];
-      };
-      "lattice" = lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        modules = [
-          hardware.nixosModules.framework-16-7040-amd
-          inputs.nixos-facter-modules.nixosModules.facter
-          ./nixos/hosts/lattice
         ];
       };
       "fw1-nwk3" = lib.nixosSystem {
@@ -274,15 +251,6 @@
           inputs.direnv-instant.homeModules.direnv-instant
         ];
       };
-      "steam@octo" = lib.homeManagerConfiguration {
-        pkgs = pkgsFor.x86_64-linux;
-        extraSpecialArgs = {inherit inputs outputs;};
-        modules = [
-          ./home-manager/hosts/octo.nix
-          catppuccin.homeModules.catppuccin
-          inputs.direnv-instant.homeModules.direnv-instant
-        ];
-      };
       "anthony@f80" = lib.homeManagerConfiguration {
         pkgs = pkgsFor.x86_64-linux;
         extraSpecialArgs = {inherit inputs outputs;};
@@ -290,15 +258,6 @@
           catppuccin.homeModules.catppuccin
           inputs.direnv-instant.homeModules.direnv-instant
           ./home-manager/hosts/f80.nix
-        ];
-      };
-      "anthony@lattice" = lib.homeManagerConfiguration {
-        pkgs = pkgsFor.x86_64-linux;
-        extraSpecialArgs = {inherit inputs outputs;};
-        modules = [
-          ./home-manager/hosts/lattice.nix
-          catppuccin.homeModules.catppuccin
-          inputs.direnv-instant.homeModules.direnv-instant
         ];
       };
       "anthony@generic" = lib.homeManagerConfiguration {
@@ -350,9 +309,7 @@
         # Explicitly list Linux home configs to avoid evaluating darwin configs
         linuxHomeConfigs = {
           "anthony@bkp1" = self.homeConfigurations."anthony@bkp1";
-          "steam@octo" = self.homeConfigurations."steam@octo";
           "anthony@f80" = self.homeConfigurations."anthony@f80";
-          "anthony@lattice" = self.homeConfigurations."anthony@lattice";
           "anthony@generic" = self.homeConfigurations."anthony@generic";
         };
         homeSet = withPrefix "home-" (

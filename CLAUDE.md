@@ -41,8 +41,8 @@ This is a comprehensive Nix flake repository containing NixOS system configurati
 - `secrets/` - SOPS-encrypted secrets
 
 ### Key Hosts
-- `f80`, `lattice` - Desktop machines with gaming/desktop personalities
-- `bkp1`, `octo`, `cdgc` - Server/workstation machines
+- `f80` - Desktop machine with gaming/desktop personalities
+- `bkp1` - Server/workstation machine
 - `fw1-*` - Network infrastructure (routers)
 
 ### Personalities System
@@ -95,4 +95,3 @@ For new machines, use the nixos-anywhere workflow documented in README.md:
 - Desktop machines include Catppuccin theming
 - Gaming machines have specific kernel patches and gamescope modifications
 - Router configurations include custom networking modules
-- Framework laptop (lattice) includes hardware-specific modules
