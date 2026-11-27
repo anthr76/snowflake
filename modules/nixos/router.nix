@@ -2020,18 +2020,24 @@ in {
     # Configure additional services
     services.avahi = {
       enable = true;
-      reflector = false;
       nssmdns4 = true;
       nssmdns6 = true;
-      ipv4 = true;
-      ipv6 = cfg.ipv6.enable;
-      publish.enable = true;
-      publish.addresses = true;
-      publish.workstation = false;
-      allowInterfaces =
-        map (vlan: "vlan${toString vlan.id}") (filter (v: v.enabled) cfg.vlans)
-        ++ optional cfg.enableOob cfg.oobInterface
-        ++ optional cfg.enableLan cfg.lanInterface;
+      settings = {
+        server = {
+          use-ipv4 = true;
+          use-ipv6 = cfg.ipv6.enable;
+          allow-interfaces =
+            map (vlan: "vlan${toString vlan.id}") (filter (v: v.enabled) cfg.vlans)
+            ++ optional cfg.enableOob cfg.oobInterface
+            ++ optional cfg.enableLan cfg.lanInterface;
+        };
+        publish = {
+          disable-publishing = false;
+          publish-addresses = true;
+          publish-workstation = false;
+        };
+        reflector.enable-reflector = false;
+      };
     };
 
     services.miniupnpd = {
