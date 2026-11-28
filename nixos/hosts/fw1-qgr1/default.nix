@@ -1,5 +1,6 @@
 {
   lib,
+  pkgs,
   inputs,
   config,
   ...
@@ -261,6 +262,26 @@
         value = "10.20.99.30";
       }
     ];
+  };
+
+  # Catch-all for the cluster LoadBalancer pool (Cilium LB IPAM, 10.45.0.0/16).
+  # Announced LB IPs arrive as more-specific /32 BGP routes and still win; an
+  # address nothing announces (service not deployed yet, or BGP down) is now
+  # dropped here instead of following the default route out the WAN to the ISP
+  # -- which is what softflowd did to NetFlow sent to a not-yet-deployed
+  # collector. FRR only redistributes connected routes, so this is not
+  # advertised to anyone.
+  systemd.services.lb-pool-unreachable = {
+    description = "Unreachable route for unannounced LoadBalancer IPs";
+    wantedBy = ["multi-user.target"];
+    after = ["network.target"];
+    path = [pkgs.iproute2];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.iproute2}/bin/ip route replace unreachable 10.45.0.0/16 metric 4096";
+      ExecStop = "${pkgs.iproute2}/bin/ip route del unreachable 10.45.0.0/16 metric 4096";
+    };
   };
 
   # BGP daemon for K8s BGP support
