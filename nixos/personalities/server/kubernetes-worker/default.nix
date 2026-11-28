@@ -6,6 +6,20 @@
   ...
 }: {
   imports = [../ups/client.nix];
+
+  # Disk hygiene. Workers have one root filesystem shared by /nix, containerd
+  # images and /var/lib/rook (Ceph mon data: Ceph warns below 30% free). Nightly
+  # auto-upgrades plus manual switches piled up generations under the base
+  # weekly "--keep 5" policy (worker-4's 124 GB disk hit MON_DISK_LOW).
+  programs.nh.clean = {
+    dates = "daily";
+    extraArgs = lib.mkForce "--keep 3 --keep-since 3d";
+  };
+  nix.settings = {
+    # Garbage-collect automatically during builds/switches when free space is low.
+    min-free = 10 * 1024 * 1024 * 1024; # start below 10 GiB free
+    max-free = 30 * 1024 * 1024 * 1024; # stop once 30 GiB is free
+  };
   sops.secrets = {
     qgr1-ca = {
       sopsFile = ../../../../secrets/users.yaml;
@@ -151,6 +165,10 @@
     maxPods = 110;
     podsPerCore = 0;
 
+    # Images live on the root filesystem shared with /nix and Ceph mon data;
+    # start image GC well before the 85% default.
+    imageGCHighThresholdPercent = 70;
+    imageGCLowThresholdPercent = 60;
     evictionHard = {
       "memory.available" = "100Mi";
       "nodefs.available" = "10%";
