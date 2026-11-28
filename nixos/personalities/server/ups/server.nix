@@ -161,6 +161,9 @@ in {
     serviceConfig = {
       Type = "oneshot";
       ExecStart = lib.getExe bmcWatch;
+      # Runs every 30s: drop systemd's info-level "Starting/Finished" lines
+      # (~8.6k/day). Its real actions log via `logger` at notice and still pass.
+      LogLevelMax = "notice";
     };
   };
   systemd.timers.ups-bmc-watch = {

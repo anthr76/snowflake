@@ -1346,6 +1346,24 @@ in {
           socket-type = "unix";
           socket-name = "/run/kea/dhcp4-ctrl-socket";
         };
+        # Root logger mirrors Kea's default (INFO to stdout/journal) so lease and
+        # packet events keep flowing. The commands logger is lowered to WARN: the
+        # Prometheus exporter's config-get/statistic-get-all calls otherwise log
+        # a COMMAND_RECEIVED INFO line each, on every scrape.
+        loggers = [
+          {
+            name = "kea-dhcp4";
+            output-options = [{output = "stdout";}];
+            severity = "INFO";
+            debuglevel = 0;
+          }
+          {
+            name = "kea-dhcp4.commands";
+            output-options = [{output = "stdout";}];
+            severity = "WARN";
+            debuglevel = 0;
+          }
+        ];
         rebind-timer = 2000;
         renew-timer = 1000;
         valid-lifetime = 4000;
