@@ -16,6 +16,7 @@
     ./gaming.nix
     ./vm.nix
     inputs.catppuccin.nixosModules.catppuccin
+    inputs.chaotic.nixosModules.default
 
     # TODO: may be redundant
     # ./networking.nix
@@ -29,7 +30,6 @@
       outputs.overlays.modifications
       outputs.overlays.flake-inputs
       inputs.proton-cachyos.overlays.default
-      inputs.nix-cachyos-kernel.overlays.pinned
 
       # You can also add overlays exported from other flakes:
       # neovim-nightly-overlay.overlays.default

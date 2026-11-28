@@ -21,8 +21,7 @@
       }
     ];
     # suspend is struggling on newer kernels, let's go LTS.
-    # pkgs.cachyosKernels.linuxPackages-cachyos-latest
-    boot.kernelPackages = lib.mkForce pkgs.cachyosKernels.linuxPackages-cachyos-latest;
+    boot.kernelPackages = lib.mkForce pkgs.linuxPackages_cachyos;
     programs.gamescope.capSysNice = lib.mkForce false;
     nixpkgs = {
       overlays = [

@@ -19,8 +19,8 @@
     impermanence.url = "github:nix-community/impermanence";
     nixpkgs-pr-169155.url = "github:nixos/nixpkgs?ref=2f0d2186cf8c98279625db83b527b1091107c61c";
     nixpkgs-pr-269415.url = "github:nixos/nixpkgs?ref=f4e7e4a19bb2ec8738caf0154ca2943776fca32b";
-    nix-cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel";
-    nix-cachyos-kernel.inputs.nixpkgs.follows = "nixpkgs";
+    # No nixpkgs follow: keeps derivations identical to nyx-cache for binary hits.
+    chaotic.url = "github:chaotic-cx/nyx/nyxpkgs-unstable";
     proton-cachyos.url = "github:powerofthe69/proton-cachyos-nix";
     proton-cachyos.inputs.nixpkgs.follows = "nixpkgs";
     nix-github-actions.url = "github:nix-community/nix-github-actions";
