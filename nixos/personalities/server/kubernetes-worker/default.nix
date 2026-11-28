@@ -99,6 +99,25 @@
     };
   };
 
+  # Restart kubelet when its config changes (otherwise edits only apply at the
+  # next reboot). Safe on a switch: scuttle's stop gate skips the drain.
+  systemd.services.docker-kubelet.restartTriggers = [
+    config.environment.etc."kubernetes/kubelet-config.yaml".source
+    config.environment.etc."kubernetes/resolv.conf".source
+  ];
+
+  # Resolver file handed to pods with dnsPolicy Default (CoreDNS forwards to
+  # these nameservers) and used for the host part of every pod's search list.
+  # The node's own resolv.conf searches qgr1.rabbito.tech and
+  # mole-bowfin.ts.net; with ndots:5 every pod lookup (api.github.com,
+  # grafana-headless.monitoring.svc.cluster.local, ...) was first tried with
+  # those suffixes and forwarded to fw1, which made ~95% of BIND's answers
+  # NXDOMAIN. Pods only need the cluster search domains.
+  environment.etc."kubernetes/resolv.conf".text = ''
+    nameserver 10.20.99.1
+    options edns0
+  '';
+
   # crictl configuration
   environment.etc."crictl.yaml".text = lib.generators.toYAML {} {
     runtime-endpoint = "unix:///run/containerd/containerd.sock";
@@ -155,6 +174,7 @@
     };
 
     clusterDNS = ["10.96.0.10"];
+    resolvConf = "/etc/kubernetes/resolv.conf";
     clusterDomain = "cluster.local";
     containerRuntimeEndpoint = "unix:///run/containerd/containerd.sock";
 
