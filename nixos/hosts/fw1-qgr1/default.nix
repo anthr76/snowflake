@@ -71,6 +71,17 @@
     oobSubnet = "10.10.10.0/24";
     oobAddress = "10.10.10.1";
 
+    # WAN -> k8s LoadBalancer IPs (Cilium LB IPAM, routed here over BGP)
+    portForwarding = [
+      {
+        protocol = "both";
+        externalPort = 50469;
+        internalIP = "10.45.0.10";
+        internalPort = 50469;
+        description = "qBittorrent incoming peers (media/qbittorrent-bittorrent LB, externalTrafficPolicy Local)";
+      }
+    ];
+
     # RFC 2136 / external-dns support
     rfc2136 = {
       enable = true;
