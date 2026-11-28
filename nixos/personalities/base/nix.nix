@@ -19,7 +19,6 @@
         "https://nix-gaming.cachix.org"
         "https://ai.cachix.org"
         "https://catppuccin.cachix.org"
-        "https://cache.garnix.io"
         "https://cache.flox.dev"
       ];
       trusted-public-keys = [
@@ -30,7 +29,6 @@
         "nix-gaming.cachix.org-1:nbjlureqMbRAxR1gJ/f3hxemL9svXaZF/Ees8vCUUs4="
         "ai.cachix.org-1:N9dzRK+alWwoKXQlnn0H6aUx0lU/mspIoz8hMvGvbbc="
         "catppuccin.cachix.org-1:noG/4HkbhJb+lUAdKrph6LaozJvAeEEZj4N732IysmU="
-        "cache.garnix.io:CTFPyKSLcx5RMJKfLo5EEPUObbA78b0YQ2DTCJXqr9g="
         "flox-cache-public-1:7F4OyH7ZCnFhcze3fJdfyXYLQw/aV7GEed86nQ7IsOs="
       ];
       trusted-users = ["root" "@wheel"];

@@ -353,6 +353,12 @@ in {
         enabledCollectors = [
           "bgp"
         ];
+        # On by default in frr_exporter, but routers run only bgpd: without
+        # bfdd/ospfd every scrape logged "dial unix .../bfdd.vty: no such file".
+        disabledCollectors = [
+          "bfd"
+          "ospf"
+        ];
       };
 
       # Kea DHCPv4 lease/pool statistics (statistic-get-all over the control socket)
