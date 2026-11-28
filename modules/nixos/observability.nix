@@ -38,6 +38,101 @@ in {
       node = mkEnableOption "Node exporter for system metrics";
       bind = mkEnableOption "BIND DNS exporter";
       frr = mkEnableOption "FRR routing exporter";
+      kea = mkEnableOption "Kea DHCPv4 exporter (lease/pool statistics via the control socket)";
+
+      listenAddress = mkOption {
+        type = types.str;
+        default = "127.0.0.1";
+        example = "192.168.8.1";
+        description = ''
+          Address the exporters listen on. The default keeps them local for
+          Vector; set it to an address on a trusted interface to let an
+          external Prometheus (e.g. the cluster) scrape them directly.
+        '';
+      };
+
+      systemdUnits = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "(bind|kea-.*|dhcpcd)[.]service";
+        description = ''
+          When set, enables node exporter's systemd collector restricted to
+          units matching this regex (keeps the series count bounded).
+        '';
+      };
+    };
+
+    syslog = {
+      enable = mkEnableOption "forwarding the journal to a remote syslog receiver over UDP (rsyslog, RFC 3164)";
+
+      host = mkOption {
+        type = types.str;
+        example = "10.45.0.5";
+        description = "Remote syslog receiver address.";
+      };
+
+      port = mkOption {
+        type = types.port;
+        default = 514;
+        description = "Remote syslog receiver UDP port.";
+      };
+    };
+
+    flows = {
+      enable = mkEnableOption "NetFlow export of traffic seen on an interface (softflowd)";
+
+      interface = mkOption {
+        type = types.str;
+        example = "lan";
+        description = ''
+          Interface to capture on. On a router, use the LAN trunk (VLAN parent):
+          frames are seen with their 802.1Q tag, so flows carry the VLAN id.
+        '';
+      };
+
+      collector = mkOption {
+        type = types.str;
+        example = "10.45.0.7:2055";
+        description = "NetFlow collector host:port (UDP).";
+      };
+
+      version = mkOption {
+        type = types.enum ["5" "9" "10"];
+        default = "9";
+        description = "NetFlow export version (10 = IPFIX).";
+      };
+
+      maxLife = mkOption {
+        type = types.int;
+        default = 60;
+        description = ''
+          Active timeout in seconds: long-lived flows are exported (and
+          restarted) at least this often, so traffic graphs stay current.
+        '';
+      };
+
+      samplingRate = mkOption {
+        type = types.int;
+        default = 0;
+        description = "Export 1 of every N packets (0 = unsampled). Collectors see the rate in the flow records.";
+      };
+
+      filter = mkOption {
+        type = types.str;
+        default = let
+          private = ["10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16" "224.0.0.0/4" "255.255.255.255/32"];
+          side = dir: "(" + concatMapStringsSep " or " (n: "${dir} net ${n}") private + ")";
+          internet = "ip and not (${side "src"} and ${side "dst"})";
+          # Second branch for frames whose 802.1Q tag is in-band rather than
+          # offloaded to skb metadata (libpcap shifts offsets after `vlan`).
+        in "(${internet}) or (vlan and (${internet}))";
+        defaultText = literalExpression "IPv4 traffic with at least one non-private endpoint";
+        description = ''
+          pcap (BPF) filter for the capture. The default keeps only internet
+          traffic (one side public), so inter-VLAN traffic routed through the
+          trunk is not counted twice and the flow volume stays small.
+        '';
+      };
     };
 
     vector = {
@@ -61,13 +156,15 @@ in {
 
   config = mkIf cfg.enable {
     # SOPS secrets for Grafana Cloud credentials
-    sops.secrets = {
+    sops.secrets = mkIf cfg.vector.enable {
       "vector" = {
         sopsFile = ../../secrets/users.yaml;
         mode = "0400";
       };
     };
-    systemd.services.vector.serviceConfig.LoadCredential = "grafana:${config.sops.secrets."vector".path}";
+    systemd.services.vector = mkIf cfg.vector.enable {
+      serviceConfig.LoadCredential = "grafana:${config.sops.secrets."vector".path}";
+    };
 
     # Vector configuration for shipping logs and metrics
     services.vector = mkIf cfg.vector.enable {
@@ -110,13 +207,13 @@ in {
             type = "prometheus_scrape";
             endpoints =
               [
-                "http://127.0.0.1:9100/metrics" # node-exporter
+                "http://${cfg.exporters.listenAddress}:9100/metrics" # node-exporter
               ]
               ++ optionals cfg.exporters.bind [
-                "http://127.0.0.1:9119/metrics" # bind-exporter
+                "http://${cfg.exporters.listenAddress}:9119/metrics" # bind-exporter
               ]
               ++ optionals cfg.exporters.frr [
-                "http://127.0.0.1:9342/metrics" # frr-exporter
+                "http://${cfg.exporters.listenAddress}:9342/metrics" # frr-exporter
               ];
             scrape_interval_secs = 30;
           };
@@ -226,22 +323,30 @@ in {
       # Node exporter for system metrics
       node = mkIf cfg.exporters.node {
         enable = true;
-        listenAddress = "127.0.0.1";
+        listenAddress = cfg.exporters.listenAddress;
         port = 9100;
+        # network_route: default route (WAN gateway + source address) and BGP routes.
+        enabledCollectors =
+          ["network_route"]
+          ++ optional (cfg.exporters.systemdUnits != null) "systemd";
+        extraFlags = optional (cfg.exporters.systemdUnits != null) "--collector.systemd.unit-include=${escapeShellArg cfg.exporters.systemdUnits}";
       };
 
       # BIND DNS server metrics
       bind = mkIf cfg.exporters.bind {
         enable = true;
-        listenAddress = "127.0.0.1";
+        listenAddress = cfg.exporters.listenAddress;
         port = 9119;
         bindURI = "http://127.0.0.1:8053/";
+        # nixpkgs' BIND is built with libxml2 but not json-c, so the JSON
+        # statistics endpoint (the exporter module's default) does not exist.
+        bindVersion = "xml";
       };
 
       # FRR routing metrics
       frr = mkIf cfg.exporters.frr {
         enable = true;
-        listenAddress = "127.0.0.1";
+        listenAddress = cfg.exporters.listenAddress;
         port = 9342;
         user = "frr";
         group = "frr";
@@ -249,10 +354,28 @@ in {
           "bgp"
         ];
       };
+
+      # Kea DHCPv4 lease/pool statistics (statistic-get-all over the control socket)
+      kea = mkIf cfg.exporters.kea {
+        enable = true;
+        listenAddress = cfg.exporters.listenAddress;
+        port = 9547;
+        targets = [config.services.kea.dhcp4.settings.control-socket.socket-name];
+      };
     };
 
-    # Firewall configuration - only allow local access to exporters
-    networking.firewall = {
+    # The exporter shares kea's DynamicUser and /run/kea; keep the directory at
+    # the mode kea itself uses (Kea 3 refuses insecure socket directories)
+    # instead of systemd's default 0755 for the exporter's RuntimeDirectory.
+    systemd.services.prometheus-kea-exporter = mkIf cfg.exporters.kea {
+      serviceConfig.RuntimeDirectoryMode = "0750";
+    };
+
+    # Firewall configuration - only allow local access to exporters. With a
+    # non-loopback listenAddress the exporters are expected to sit on a trusted
+    # interface, and the (redundant: lo is always accepted) rules are skipped so
+    # enabling this on a router does not reload its firewall.
+    networking.firewall = mkIf (hasPrefix "127." cfg.exporters.listenAddress) {
       interfaces.lo = {
         allowedTCPPorts =
           [
@@ -265,7 +388,64 @@ in {
           ]
           ++ optionals cfg.exporters.frr [
             9342 # frr-exporter
+          ]
+          ++ optionals cfg.exporters.kea [
+            9547 # kea-exporter
           ];
+      };
+    };
+
+    # Journal -> remote syslog. Forward only: nothing is written to /var/log,
+    # the journal stays the local store.
+    services.rsyslogd = mkIf cfg.syslog.enable {
+      enable = true;
+      defaultConfig = "";
+      extraConfig = ''
+        # Do not drop bursts (e.g. BIND query logging) at the local socket.
+        $SystemLogRateLimitInterval 0
+        *.info action(type="omfwd" target="${cfg.syslog.host}" port="${toString cfg.syslog.port}" protocol="udp" template="RSYSLOG_TraditionalForwardFormat")
+      '';
+    };
+
+    # NetFlow export. Capture only (no promiscuous mode, nothing injected), so
+    # a failure here can not affect forwarding; pcap drops under load are fine.
+    systemd.services.softflowd = mkIf cfg.flows.enable {
+      description = "NetFlow exporter (softflowd) on ${cfg.flows.interface}";
+      wantedBy = ["multi-user.target"];
+      wants = ["network-online.target"];
+      after = ["network-online.target" "sys-subsystem-net-devices-${cfg.flows.interface}.device"];
+      serviceConfig = {
+        ExecStart = concatStringsSep " " ([
+            "${pkgs.softflowd}/bin/softflowd"
+            "-d" # foreground
+            "-N" # no promiscuous mode
+            "-i ${cfg.flows.interface}"
+            "-n ${cfg.flows.collector}"
+            "-v ${cfg.flows.version}"
+            "-T vlan" # 5-tuple + VLAN id
+            "-t maxlife=${toString cfg.flows.maxLife}"
+            "-p /run/softflowd/softflowd.pid"
+            "-c /run/softflowd/softflowd.ctl"
+          ]
+          ++ optional (cfg.flows.samplingRate > 1) "-s ${toString cfg.flows.samplingRate}"
+          ++ [(escapeShellArg cfg.flows.filter)]);
+        Restart = "always";
+        RestartSec = "10s";
+        DynamicUser = true;
+        RuntimeDirectory = "softflowd";
+        AmbientCapabilities = ["CAP_NET_RAW"];
+        CapabilityBoundingSet = ["CAP_NET_RAW"];
+        NoNewPrivileges = true;
+        Nice = 10;
+        MemoryMax = "256M";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6" "AF_PACKET" "AF_NETLINK"];
+        SystemCallArchitectures = "native";
       };
     };
   };

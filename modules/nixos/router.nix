@@ -780,6 +780,12 @@ in {
       description = "Additional BIND configuration";
     };
 
+    dnsQueryLog.enable = mkEnableOption ''
+      BIND query logging (one line per client query) to syslog/the journal,
+      e.g. for top-domain / top-client views once the journal is shipped off
+      the box (services.observability.syslog)
+    '';
+
     # RFC 2136 / external-dns configuration
     rfc2136 = {
       enable = mkEnableOption "RFC 2136 support for external-dns";
@@ -1811,6 +1817,17 @@ in {
           statistics-channels {
             inet 127.0.0.1 port 8053 allow { 127.0.0.1; };
           };
+        ''}${optionalString cfg.dnsQueryLog.enable ''
+          # Query log to syslog (facility daemon). Defining the "queries"
+          # category turns query logging on; every other category keeps BIND's
+          # defaults (default_syslog / default_debug).
+          logging {
+            channel query_syslog {
+              syslog daemon;
+              severity info;
+            };
+            category queries { query_syslog; };
+          };
         ''}
 
         # Tailscale. `forward only`: never fall back to the global forwarders.
@@ -2155,6 +2172,12 @@ in {
 
         # Enable FRR exporter if BGP is configured
         frr = mkForce (config.services.bgp.enable or false);
+
+        # Kea DHCPv4 always runs on routers
+        kea = mkForce true;
+
+        # Router daemons worth tracking with node exporter's systemd collector
+        systemdUnits = mkDefault "(bind|dnscrypt-proxy|kea-dhcp4-server|kea-dhcp-ddns-server|dhcpcd|frr|miniupnpd|tailscaled|fail2ban|cloudflare-dyndns|softflowd|syslog|upsd|upsdrv|upsmon|prometheus-.*-exporter)[.]service";
       };
 
       # Add router-specific Vector configuration for log parsing

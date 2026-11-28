@@ -22,9 +22,33 @@
   boot.kernelModules = ["kvm-intel"];
   boot.extraModulePackages = [];
   hardware.cpu.intel.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
+
+  # Router observability for the qgr1 cluster (Grafana "qgr1 Network / Router"),
+  # not Grafana Cloud: the cluster scrapes the exporters over vlan8 (trusted)
+  # and receives logs and flows on its LoadBalancer IPs. Router.nix turns on
+  # the node, bind, kea and frr exporters. Infra side: k8s/base/monitoring/network-o11y.
+  services.observability = {
+    enable = true;
+    vector.enable = false;
+    exporters.listenAddress = "192.168.8.1";
+    # Journal (incl. BIND query log, Kea, firewall refusals, upsmon) -> Alloy -> Loki, job="syslog" host="fw1".
+    syslog = {
+      enable = true;
+      host = "10.45.0.5";
+      port = 1514;
+    };
+    # Internet flows on the LAN trunk (all VLANs) -> goflow2 + GeoIP -> Loki, job="netflow".
+    flows = {
+      enable = true;
+      interface = "lan";
+      collector = "10.45.0.7:2055";
+    };
+  };
+
   services.router = {
     enable = true;
     domain = "qgr1.rabbito.tech";
+    dnsQueryLog.enable = true;
     unifiDiscovery = {
       enable = true;
       controllerAddress = "10.45.0.6";

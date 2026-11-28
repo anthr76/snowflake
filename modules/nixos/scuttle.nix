@@ -199,7 +199,9 @@ in {
       # no delete) and return.
       stopGate = pkgs.writeShellApplication {
         name = "scuttle-stop-gate";
-        runtimeInputs = with pkgs; [coreutils gnugrep jq kubectl systemd];
+        # NB: pkgs.kubectl explicitly -- the let-bound `kubectl` string above would
+        # shadow it inside `with pkgs;` and leave kubectl off PATH.
+        runtimeInputs = [pkgs.coreutils pkgs.gnugrep pkgs.jq pkgs.kubectl pkgs.systemd];
         text = ''
           skip() {
             echo "scuttle-stop-gate: $1; skipping drain"
@@ -220,17 +222,18 @@ in {
             me=${cfg.nodeName}
             deadline=$(( $(date +%s) + ${toString cfg.drainLock.waitTimeout} ))
             holder=""
+            err=$(mktemp)
             while :; do
               now=$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)
               if jq -n --arg h "$me" --arg t "$now" --argjson d ${toString lockTtl} '{
                    apiVersion: "coordination.k8s.io/v1", kind: "Lease",
                    metadata: {name: "${cfg.drainLock.name}", namespace: "${cfg.drainLock.namespace}"},
                    spec: {holderIdentity: $h, acquireTime: $t, renewTime: $t, leaseDurationSeconds: $d}
-                 }' | k create -f - >/dev/null 2>&1; then
+                 }' | k create -f - >/dev/null 2>"$err"; then
                 echo "scuttle-stop-gate: drain lock acquired (new lease)"
                 exit 0
               fi
-              if cur=$(k get lease ${cfg.drainLock.name} -o json 2>/dev/null); then
+              if cur=$(k get lease ${cfg.drainLock.name} -o json 2>"$err"); then
                 holder=$(jq -r '.spec.holderIdentity // ""' <<<"$cur")
                 renew=$(jq -r '.spec.renewTime // ""' <<<"$cur")
                 dur=$(jq -r '.spec.leaseDurationSeconds // 0' <<<"$cur")
@@ -250,6 +253,9 @@ in {
                   echo "scuttle-stop-gate: waiting for $holder to finish draining"
                 fi
               fi
+              if [ -s "$err" ] && ! grep -qE "AlreadyExists|NotFound" "$err"; then
+                echo "scuttle-stop-gate: API error: $(tr "\n" " " < "$err" | cut -c1-300)"
+              fi
               [ "$(date +%s)" -ge "$deadline" ] \
                 && skip "drain lock still held by ''${holder:-unknown} after ${toString cfg.drainLock.waitTimeout}s"
               sleep 10
@@ -261,7 +267,7 @@ in {
       # ExecStopPost: hand the drain lock back if this node holds it.
       releaseLock = pkgs.writeShellApplication {
         name = "scuttle-release-lock";
-        runtimeInputs = with pkgs; [jq kubectl];
+        runtimeInputs = [pkgs.jq pkgs.kubectl];
         text = ''
           k() { kubectl --kubeconfig ${cfg.kubeconfigPath} --request-timeout=10s -n ${cfg.drainLock.namespace} "$@"; }
           cur=$(k get lease ${cfg.drainLock.name} -o json 2>/dev/null) || exit 0
