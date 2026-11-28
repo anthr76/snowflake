@@ -149,10 +149,10 @@ in {
   '';
 
   # Never let a hung stop job (e.g. an unmount on a dead Ceph client) wedge a
-  # shutdown forever. Must exceed scuttle's drain (drainTimeout + 120s) so
-  # normal maintenance reboots still drain fully.
+  # shutdown forever. Must exceed scuttle's worst case (wait for the drain lock,
+  # then drain) so normal maintenance reboots still drain fully.
   systemd.targets = let
-    timeout = toString (config.services.scuttle.drainTimeout + 300);
+    timeout = toString (config.services.scuttle.drainLock.waitTimeout + config.services.scuttle.drainTimeout + 300);
   in {
     poweroff.unitConfig = {
       JobTimeoutSec = timeout;

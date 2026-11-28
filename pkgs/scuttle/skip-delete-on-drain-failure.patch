@@ -1,0 +1,40 @@
+diff --git a/internal/scuttle.go b/internal/scuttle.go
+index b453562..f436150 100644
+--- a/internal/scuttle.go
++++ b/internal/scuttle.go
+@@ -130,6 +130,7 @@ func (w *Scuttle) stop(ctx context.Context) error {
+ 		"hostname": w.hostname,
+ 	}
+ 
++	var drainErr error
+ 	// optionally drain to evict pods on the node
+ 	if w.config.ShouldDrain {
+ 		w.log.WithFields(fields).Info("scuttle: draining node")
+@@ -138,17 +139,22 @@ func (w *Scuttle) stop(ctx context.Context) error {
+ 			Logger:  w.log,
+ 			Timeout: w.config.DrainTimeout,
+ 		})
+-		err := drainer.Drain(ctx, w.hostname)
++		drainErr = drainer.Drain(ctx, w.hostname)
+ 		// best-effort, we need to continue even on error
+-		if err != nil {
+-			w.log.WithFields(fields).Errorf("scuttle: drain error: %v", err)
++		if drainErr != nil {
++			w.log.WithFields(fields).Errorf("scuttle: drain error: %v", drainErr)
+ 		}
+ 	} else {
+ 		w.log.WithFields(fields).Info("scuttle: SKIP drain node")
+ 	}
+ 
+-	// optionally delete the node from the cluster
+-	if w.config.ShouldDelete {
++	// optionally delete the node from the cluster. Never after a failed or
++	// timed-out drain: deleting the Node would take its still-running Pods
++	// (often PDB-protected ones) with it. Keep the Node so the kubelet comes
++	// back to it.
++	if w.config.ShouldDelete && drainErr != nil {
++		w.log.WithFields(fields).Warn("scuttle: drain incomplete, SKIP delete node")
++	} else if w.config.ShouldDelete {
+ 		w.log.WithFields(fields).Info("scuttle: deleting node")
+ 		err := w.kubeClient.CoreV1().Nodes().Delete(ctx, w.hostname, v1.DeleteOptions{})
+ 		// best-effort, we need to continue even on error

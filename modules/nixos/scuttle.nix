@@ -79,10 +79,56 @@ in {
       default = 600;
       description = ''
         Seconds to keep retrying evictions blocked by PodDisruptionBudgets and
-        waiting for evicted pods to terminate before deleting the Node anyway.
-        0 keeps upstream's single eviction pass. The unit's stop timeout is
+        waiting for evicted pods to terminate. If pods are still left when it
+        expires the drain counts as failed and the Node is NOT deleted (see
+        pkgs/scuttle/skip-delete-on-drain-failure.patch). 0 keeps upstream's
+        single eviction pass. The unit's stop timeout is
         derived from this.
       '';
+    };
+
+    drainOnlyOnShutdown = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Only drain (and delete) when the host is shutting down, rebooting or
+        powering off. On any other kubelet stop -- e.g. a nixos-rebuild switch
+        that restarts kubelet -- scuttle is SIGKILLed before it can drain:
+        containers keep running across a kubelet restart, so there is nothing
+        to evict, and switching several workers at once would otherwise drain
+        them all in parallel into a PodDisruptionBudget deadlock.
+      '';
+    };
+
+    drainLock = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = ''
+          Serialize drains cluster-wide with a coordination.k8s.io Lease, so only
+          one node drains at a time. Needs RBAC letting group system:nodes
+          get/create/update the Lease (infra repo: k8s/rbac/scuttle).
+        '';
+      };
+      namespace = mkOption {
+        type = types.str;
+        default = "kube-system";
+        description = "Namespace of the drain-lock Lease.";
+      };
+      name = mkOption {
+        type = types.str;
+        default = "scuttle-drain";
+        description = "Name of the drain-lock Lease.";
+      };
+      waitTimeout = mkOption {
+        type = types.ints.positive;
+        default = 600;
+        description = ''
+          Seconds to wait for another node's drain to finish. If the lock is
+          still held after this, the drain is skipped (the node keeps its Node
+          object; pods stop with the host) rather than draining in parallel.
+        '';
+      };
     };
 
     logLevel = mkOption {
@@ -143,6 +189,87 @@ in {
       # need far longer or they fail with DeadlineExceeded.
       crictl = "${pkgs.cri-tools}/bin/crictl --runtime-endpoint ${cfg.criSocket} --timeout 60s";
       uidFile = "/run/scuttle/node-uid";
+
+      # Lease held while draining; outlives a full drain plus kubelet stop.
+      lockTtl = cfg.drainTimeout + 180;
+
+      # ExecStop runs before systemd sends scuttle the SIGTERM that makes it
+      # drain. Decide here whether a drain should happen at all, and take the
+      # cluster-wide drain lock if so. Skipping = SIGKILL scuttle (no drain,
+      # no delete) and return.
+      stopGate = pkgs.writeShellApplication {
+        name = "scuttle-stop-gate";
+        runtimeInputs = with pkgs; [coreutils gnugrep jq kubectl systemd];
+        text = ''
+          skip() {
+            echo "scuttle-stop-gate: $1; skipping drain"
+            [ -n "''${MAINPID:-}" ] && kill -KILL "$MAINPID" 2>/dev/null || true
+            exit 0
+          }
+          going_down() {
+            systemctl list-jobs --no-legend 2>/dev/null \
+              | grep -qE '(^|[[:space:]])(shutdown|reboot|poweroff|halt|kexec)\.target([[:space:]]|$)'
+          }
+
+          ${optionalString cfg.drainOnlyOnShutdown ''
+            going_down || skip "kubelet is stopping without a host shutdown/reboot"
+          ''}
+
+          ${optionalString cfg.drainLock.enable ''
+            k() { kubectl --kubeconfig ${cfg.kubeconfigPath} --request-timeout=10s -n ${cfg.drainLock.namespace} "$@"; }
+            me=${cfg.nodeName}
+            deadline=$(( $(date +%s) + ${toString cfg.drainLock.waitTimeout} ))
+            holder=""
+            while :; do
+              now=$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)
+              if jq -n --arg h "$me" --arg t "$now" --argjson d ${toString lockTtl} '{
+                   apiVersion: "coordination.k8s.io/v1", kind: "Lease",
+                   metadata: {name: "${cfg.drainLock.name}", namespace: "${cfg.drainLock.namespace}"},
+                   spec: {holderIdentity: $h, acquireTime: $t, renewTime: $t, leaseDurationSeconds: $d}
+                 }' | k create -f - >/dev/null 2>&1; then
+                echo "scuttle-stop-gate: drain lock acquired (new lease)"
+                exit 0
+              fi
+              if cur=$(k get lease ${cfg.drainLock.name} -o json 2>/dev/null); then
+                holder=$(jq -r '.spec.holderIdentity // ""' <<<"$cur")
+                renew=$(jq -r '.spec.renewTime // ""' <<<"$cur")
+                dur=$(jq -r '.spec.leaseDurationSeconds // 0' <<<"$cur")
+                expired=1
+                if [ -n "$renew" ] && [ "$(date +%s)" -lt $(( $(date -d "$renew" +%s) + dur )) ]; then
+                  expired=0
+                fi
+                if [ "$holder" = "$me" ] || [ -z "$holder" ] || [ "$expired" = 1 ]; then
+                  # resourceVersion is kept, so a concurrent taker makes this fail.
+                  if jq --arg h "$me" --arg t "$now" --argjson d ${toString lockTtl} \
+                       '.spec.holderIdentity = $h | .spec.acquireTime = $t | .spec.renewTime = $t | .spec.leaseDurationSeconds = $d' \
+                       <<<"$cur" | k replace -f - >/dev/null 2>&1; then
+                    echo "scuttle-stop-gate: drain lock acquired (previous holder: ''${holder:-none})"
+                    exit 0
+                  fi
+                else
+                  echo "scuttle-stop-gate: waiting for $holder to finish draining"
+                fi
+              fi
+              [ "$(date +%s)" -ge "$deadline" ] \
+                && skip "drain lock still held by ''${holder:-unknown} after ${toString cfg.drainLock.waitTimeout}s"
+              sleep 10
+            done
+          ''}
+        '';
+      };
+
+      # ExecStopPost: hand the drain lock back if this node holds it.
+      releaseLock = pkgs.writeShellApplication {
+        name = "scuttle-release-lock";
+        runtimeInputs = with pkgs; [jq kubectl];
+        text = ''
+          k() { kubectl --kubeconfig ${cfg.kubeconfigPath} --request-timeout=10s -n ${cfg.drainLock.namespace} "$@"; }
+          cur=$(k get lease ${cfg.drainLock.name} -o json 2>/dev/null) || exit 0
+          [ "$(jq -r '.spec.holderIdentity // ""' <<<"$cur")" = "${cfg.nodeName}" ] || exit 0
+          jq '.spec.holderIdentity = ""' <<<"$cur" | k replace -f - >/dev/null 2>&1 \
+            && echo "scuttle-release-lock: drain lock released" || true
+        '';
+      };
 
       # Remember which Node object this boot of scuttle is guarding.
       recordNodeUid = pkgs.writeShellScript "scuttle-record-node-uid" ''
@@ -253,8 +380,13 @@ in {
       serviceConfig = {
         Type = "simple";
         # drain, then delete; leave headroom beyond the drain timeout
-        TimeoutStopSec = cfg.drainTimeout + 120;
-        SuccessExitStatus = [0 143];
+        # Applies to each ExecStop command (lock wait) and, separately, to the
+        # drain after SIGTERM; both must fit.
+        TimeoutStopSec = (max cfg.drainTimeout cfg.drainLock.waitTimeout) + 120;
+        # SIGKILL = the stop gate skipped the drain on purpose.
+        SuccessExitStatus = [0 143 "SIGKILL"];
+        ExecStop = mkIf (cfg.drainOnlyOnShutdown || cfg.drainLock.enable) (getExe stopGate);
+        ExecStopPost = mkIf cfg.drainLock.enable (getExe releaseLock);
         ExecStartPre = "${pkgs.bash}/bin/bash -c 'for i in {1..60}; do [ -f ${cfg.kubeconfigPath} ] && exit 0; echo \"Waiting for ${cfg.kubeconfigPath} ($i/60)\"; sleep 5; done; echo \"ERROR: ${cfg.kubeconfigPath} not found after 5 minutes\"; exit 1'";
       } // optionalAttrs cfg.clearPodsOnDelete {
         RuntimeDirectory = "scuttle";

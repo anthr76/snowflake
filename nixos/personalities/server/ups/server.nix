@@ -178,5 +178,22 @@ in {
     listenAddress = "192.168.8.1";
     port = 9199;
     nutServer = "127.0.0.1";
+    # Default list omits runtime, output and power; the qgr1 UPS dashboard and
+    # UpsRuntimeLow / UpsRuntimeDegraded alerts need them.
+    nutVariables = [
+      "battery.charge"
+      "battery.runtime"
+      "battery.runtime.low"
+      "battery.voltage"
+      "input.voltage"
+      "input.frequency"
+      "output.voltage"
+      "output.current"
+      "ups.load"
+      "ups.power"
+      "ups.realpower"
+      "ups.temperature"
+      "ups.status"
+    ];
   };
 }
