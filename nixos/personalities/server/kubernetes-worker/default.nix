@@ -236,6 +236,15 @@
   # TODO: Should we care about this?
   networking.firewall.enable = lib.mkForce false;
 
+  # One DHCP client only. The base personality enables NetworkManager and NixOS
+  # also runs dhcpcd (networking.useDHCP), so both leased the uplink. NM's
+  # internal client holds a UDP socket connected to the DHCP server, which the
+  # kernel prefers for unicast replies: dhcpcd never saw its renew ACKs and
+  # fell back to a broadcast rebind every ~33 min ("failed to renew DHCP,
+  # rebinding"). Servers need neither NM's roaming nor it poking at Cilium's
+  # interfaces; keep dhcpcd, like the router personality does.
+  networking.networkmanager.enable = lib.mkForce false;
+
   environment.systemPackages = with pkgs; [
     cri-tools
     cni-plugins
