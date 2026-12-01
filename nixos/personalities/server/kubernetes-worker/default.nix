@@ -244,6 +244,10 @@
   # rebinding"). Servers need neither NM's roaming nor it poking at Cilium's
   # interfaces; keep dhcpcd, like the router personality does.
   networking.networkmanager.enable = lib.mkForce false;
+  # dhcpcd only on the physical uplink. Unrestricted it claims every Cilium
+  # interface (cilium_host, cilium_net, each pod's lxc*) and assigns IPv4LL
+  # 169.254.x/16 addresses and routes to them. Uplinks are enp*/ens* (en*).
+  networking.dhcpcd.allowInterfaces = ["en*"];
 
   environment.systemPackages = with pkgs; [
     cri-tools
