@@ -248,6 +248,11 @@
   # interface (cilium_host, cilium_net, each pod's lxc*) and assigns IPv4LL
   # 169.254.x/16 addresses and routes to them. Uplinks are enp*/ens* (en*).
   networking.dhcpcd.allowInterfaces = ["en*"];
+  # Keep the uplink address when dhcpcd stops or restarts (e.g. on a switch).
+  # Without this the address vanishes for a moment and the kernel flushes every
+  # route via 192.168.8.x, including Cilium's per-node pod CIDR routes, which
+  # Cilium did not fully reinstall (cross-node pod traffic broke, 2026-12-01).
+  networking.dhcpcd.persistent = true;
 
   environment.systemPackages = with pkgs; [
     cri-tools
