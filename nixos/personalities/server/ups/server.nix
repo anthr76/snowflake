@@ -12,6 +12,12 @@
 #       reports it off. Needed because the UPS never cut power, so the BIOS
 #       "power on after AC loss" setting does not fire.
 #   BMC <-> host mapping verified via local IPMI on each host (2026-11-27).
+#   If the battery runs flat the UPS does cut power, and the BIOS powers the
+#   workers on by itself when mains returns (outage of 2026-12-07).
+# - Telegram, straight from fw1 (Alertmanager dies with the cluster): mains
+#   lost/restored, all workers off, every 15 min on battery, low battery, lost
+#   contact with the UPS, BMC power-ons. An outage that outlasts the battery
+#   goes silent at the end; only an off-site check can report that.
 {
   config,
   lib,
@@ -30,14 +36,86 @@
   };
   workerLines = lib.concatStringsSep "\n" (lib.mapAttrsToList (n: v: "${n} ${lib.concatStringsSep " " v}") workers);
 
+  # Power notifications straight from fw1 to Telegram (same bot, group and topic
+  # as Alertmanager). The cluster, and with it Alertmanager, is gone 3 min into
+  # an outage; fw1 runs until the battery is empty, so it reports the rest.
+  # Usage: ups-telegram <text>. Never fails the caller.
+  telegram = pkgs.writeShellApplication {
+    name = "ups-telegram";
+    runtimeInputs = with pkgs; [coreutils curl];
+    text = ''
+      token=$(cat ${config.sops.secrets.telegram-bot-token.path})
+      # URL (with the token) via a curl config on stdin, not argv, so it
+      # never shows up in ps.
+      printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$token" |
+        curl -K - -fsS -o /dev/null --max-time 10 --retry 2 --retry-delay 3 --retry-all-errors \
+          --data-urlencode "chat_id=-1002927506291" \
+          --data-urlencode "message_thread_id=18666" \
+          --data-urlencode "text=$1" ||
+        logger -t ups-telegram "failed to send: $1"
+    '';
+  };
+
+  # "82% charge, ~51 min left, 390 W"
+  upsSummary = pkgs.writeShellApplication {
+    name = "ups-summary";
+    runtimeInputs = with pkgs; [nut];
+    text = ''
+      v() { upsc apc@127.0.0.1 "$1" 2>/dev/null || echo "?"; }
+      rt=$(v battery.runtime)
+      case "$rt" in "" | *[!0-9]*) rt="?" ;; *) rt=$(( rt / 60 )) ;; esac
+      echo "$(v battery.charge)% charge, ~$rt min left, $(v ups.realpower) W"
+    '';
+  };
+
+  # upsmon NOTIFYCMD (runs as nutmon; NOTIFYTYPE in the environment).
+  notify = pkgs.writeShellApplication {
+    name = "ups-notify";
+    runtimeInputs = with pkgs; [coreutils nut telegram upsSummary];
+    text = ''
+      marker=/run/ups-notify/commbad
+      case "''${NOTIFYTYPE:-}" in
+        ONBATT)
+          ups-telegram "⚡ qgr1: mains lost, on UPS battery. $(ups-summary). Workers shut down at 3 min, network stays up until the battery is empty." ;;
+        ONLINE)
+          msg="✅ qgr1: mains restored"
+          # Written by ups-bmc-watch within 30s of going on battery.
+          if [ -r /var/lib/ups-bmc/onbatt ]; then
+            msg="$msg after $(( ($(date +%s) - $(cat /var/lib/ups-bmc/onbatt)) / 60 )) min"
+          fi
+          ups-telegram "$msg. $(ups-summary). Workers that are off get powered on in ~2 min." ;;
+        LOWBATT)
+          ups-telegram "🪫 qgr1: UPS battery low ($(ups-summary)). Network and fw1 go dark soon." ;;
+        COMMBAD)
+          # Brief losses happen around every fw1 boot; only report persistent ones.
+          sleep 60
+          if ! upsc apc@127.0.0.1 ups.status >/dev/null 2>&1; then
+            touch "$marker"
+            ups-telegram "❓ qgr1: NUT lost contact with the UPS for over a minute; power events are not being seen."
+          fi ;;
+        NOCOMM)
+          touch "$marker"
+          ups-telegram "❓ qgr1: NUT cannot reach the UPS (driver down?); power events are not being seen." ;;
+        COMMOK)
+          if [ -e "$marker" ]; then
+            rm -f "$marker"
+            ups-telegram "🔌 qgr1: NUT is talking to the UPS again. $(ups-summary)."
+          fi ;;
+        REPLBATT)
+          ups-telegram "🔧 qgr1: the UPS reports its battery needs replacing." ;;
+      esac
+    '';
+  };
+
   bmcWatch = pkgs.writeShellApplication {
     name = "ups-bmc-watch";
-    runtimeInputs = with pkgs; [coreutils gnugrep iputils ipmitool nut util-linux];
+    runtimeInputs = with pkgs; [coreutils gnugrep iputils ipmitool nut util-linux telegram upsSummary];
     text = ''
       state=/var/lib/ups-bmc
       mkdir -p "$state"
       now=$(date +%s)
       status=$(upsc apc@127.0.0.1 ups.status 2>/dev/null || true)
+      fmt() { echo "$(( $1 / 60 ))m$(( $1 % 60 ))s"; }
       asrock_pw=$(cat ${config.sops.secrets.bmc-asrock-password.path})
       ilo_pw=$(cat ${config.sops.secrets.bmc-ilo-password.path})
 
@@ -52,6 +130,23 @@
           [ -f "$state/onbatt" ] || echo "$now" > "$state/onbatt"
           rm -f "$state/online"
           since=$(( now - $(cat "$state/onbatt") ))
+          # Report once when every worker is off (they start at 3 min).
+          if [ "$since" -ge 180 ] && [ ! -f "$state/workers-down" ]; then
+            up=0
+            while read -r name host bmc user; do
+              if ping -c 1 -W 1 "$host" >/dev/null 2>&1; then up=$(( up + 1 )); fi
+            done <<< "${workerLines}"
+            if [ "$up" -eq 0 ]; then
+              touch "$state/workers-down"
+              ups-telegram "🛑 qgr1: all workers are off after $(fmt "$since") on battery; only the network is on the UPS now. $(ups-summary)."
+            fi
+          fi
+          # Progress every 15 min while the outage lasts.
+          last=$(cat "$state/reported" 2>/dev/null || echo 0)
+          if [ "$since" -ge 900 ] && [ $(( now - last )) -ge 900 ]; then
+            echo "$now" > "$state/reported"
+            ups-telegram "🔋 qgr1: on battery for $(fmt "$since"). $(ups-summary)."
+          fi
           if [ "$since" -ge 480 ]; then
             while read -r name host bmc user; do
               if ping -c 1 -W 1 "$host" >/dev/null 2>&1; then
@@ -65,13 +160,18 @@
           if [ -f "$state/onbatt" ]; then
             [ -f "$state/online" ] || echo "$now" > "$state/online"
             if [ $(( now - $(cat "$state/online") )) -ge 120 ]; then
+              on=""
               while read -r name host bmc user; do
                 if power "$bmc" "$user" status 2>/dev/null | grep -qi "is off"; then
                   logger -t ups-bmc-watch "mains restored: powering on $name via $bmc"
                   power "$bmc" "$user" on || true
+                  on="$on $name"
                 fi
               done <<< "${workerLines}"
-              rm -f "$state/onbatt" "$state/online"
+              if [ -n "$on" ]; then
+                ups-telegram "🔁 qgr1: powering on via BMC:$on."
+              fi
+              rm -f "$state/onbatt" "$state/online" "$state/workers-down" "$state/reported"
             fi
           fi
           ;;
@@ -85,6 +185,12 @@ in {
     upsmon-secondary-password = {inherit sopsFile;};
     bmc-asrock-password = {inherit sopsFile;};
     bmc-ilo-password = {inherit sopsFile;};
+    # Same bot as Alertmanager (Bitwarden telegramBotToken). Read by upsmon's
+    # NOTIFYCMD (nutmon) and ups-bmc-watch (root).
+    telegram-bot-token = {
+      inherit sopsFile;
+      owner = "nutmon";
+    };
   };
 
   # ups.conf carries the SNMP community, so it is rendered by sops (root only)
@@ -141,15 +247,20 @@ in {
         # fw1 is the router: it stays up until the battery is empty.
         SHUTDOWNCMD = "${pkgs.util-linux}/bin/logger -t upsmon 'FSD: workers are shutting down; fw1 stays up'";
         POWERDOWNFLAG = lib.mkForce null;
+        # EXEC runs ups-notify (Telegram) for that event.
+        NOTIFYCMD = lib.mkForce (lib.getExe notify);
         NOTIFYFLAG = [
-          ["ONBATT" "SYSLOG+WALL"]
-          ["ONLINE" "SYSLOG+WALL"]
-          ["LOWBATT" "SYSLOG+WALL"]
+          ["ONBATT" "SYSLOG+WALL+EXEC"]
+          ["ONLINE" "SYSLOG+WALL+EXEC"]
+          ["LOWBATT" "SYSLOG+WALL+EXEC"]
           ["FSD" "SYSLOG+WALL"]
-          ["COMMBAD" "SYSLOG"]
-          ["COMMOK" "SYSLOG"]
-          ["REPLBATT" "SYSLOG"]
+          ["COMMBAD" "SYSLOG+EXEC"]
+          ["COMMOK" "SYSLOG+EXEC"]
+          ["NOCOMM" "SYSLOG+EXEC"]
+          ["REPLBATT" "SYSLOG+EXEC"]
         ];
+        # NOCOMM repeats at this interval while the UPS stays unreachable.
+        NOCOMMWARNTIME = 3600;
       };
     };
     schedulerRules = toString (pkgs.writeText "upssched.conf" "");
@@ -166,6 +277,9 @@ in {
       RestartSec = "30s";
     };
   };
+
+  # ups-notify's "lost contact was reported" marker (nutmon-writable).
+  systemd.tmpfiles.rules = ["d /run/ups-notify 0755 nutmon nutmon -"];
 
   systemd.services.ups-bmc-watch = {
     description = "Force off / power on qgr1 workers around UPS outages";
