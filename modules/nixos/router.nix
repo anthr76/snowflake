@@ -2123,41 +2123,11 @@ in {
     };
 
     # Ensure miniupnpd waits for network interfaces and NAT to be ready.
-    #
-    # Run the nftables build of miniupnpd. The nixpkgs module only picks it when
-    # networking.nftables.enable is set; otherwise it uses the iptables build, which
-    # links legacy libiptc and dies with "iptables who?" on kernels without the
-    # legacy ip_tables modules (the stock 6.18 kernel ships none). Our iptables
-    # firewall is iptables-nft, so a native `inet miniupnpd` table coexists with it
-    # in nf_tables. Forwarded DNAT traffic is accepted by the existing FORWARD path,
-    # same as networking.nat port forwards.
-    systemd.services.miniupnpd = let
-      mupnp = config.services.miniupnpd;
-      nft = "${pkgs.nftables}/bin/nft";
-      nftRuleset = pkgs.writeText "miniupnpd.nft" ''
-        table inet miniupnpd {
-          chain miniupnpd {}
-          chain prerouting_miniupnpd {
-            type nat hook prerouting priority dstnat; policy accept;
-          }
-          chain postrouting_miniupnpd {
-            type nat hook postrouting priority srcnat; policy accept;
-          }
-        }
-      '';
-      configFile = pkgs.writeText "miniupnpd-nft.conf" ''
-        ext_ifname=${mupnp.externalInterface}
-        enable_natpmp=${boolToYesNo mupnp.natpmp}
-        enable_upnp=${boolToYesNo mupnp.upnp}
-        ${concatMapStrings (ip: "listening_ip=${ip}\n") mupnp.internalIPs}
-        upnp_table_name=miniupnpd
-        upnp_nat_table_name=miniupnpd
-        ${mupnp.appendConfig}
-      '';
-      cleanup = pkgs.writeShellScript "miniupnpd-nft-cleanup" ''
-        ${nft} delete table inet miniupnpd 2>/dev/null || true
-      '';
-    in {
+    # nixpkgs (since 2026-12) runs the nftables build with its own `inet miniupnpd`
+    # table next to the iptables-nft firewall and removes it on stop, which is what
+    # we used to do here by hand (the iptables build dies with "iptables who?" on
+    # kernels without legacy ip_tables). Only the ordering and start delay remain.
+    systemd.services.miniupnpd = {
       after = [
         "network-online.target"
         "firewall.service"
@@ -2166,16 +2136,9 @@ in {
       wants = [
         "network-online.target"
       ];
-      serviceConfig = {
-        # Delay so all interfaces and NAT rules are ready, then (re)create our table.
-        ExecStartPre = [
-          "${pkgs.coreutils}/bin/sleep 15"
-          cleanup
-          "${nft} -f ${nftRuleset}"
-        ];
-        ExecStart = mkForce "${pkgs.miniupnpd-nftables}/bin/miniupnpd -f ${configFile}";
-        ExecStopPost = cleanup;
-      };
+      # Delay so all interfaces and NAT rules are ready; runs before upstream's
+      # ExecStartPre (which (re)creates the table).
+      serviceConfig.ExecStartPre = mkBefore ["${pkgs.coreutils}/bin/sleep 15"];
     };
 
     # Router-specific observability configuration
