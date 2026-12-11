@@ -155,6 +155,18 @@ in {
     schedulerRules = toString (pkgs.writeText "upssched.conf" "");
   };
 
+  # The AP9641 boots with the UPS, so after a full outage fw1 comes up before
+  # the NMC answers SNMP correctly: the driver failed MIB detection ("mibs
+  # 'apcc' did not match this device"), and as a oneshot with no restart it
+  # stayed failed, leaving NUT blind for days (2026-12-08). Keep retrying.
+  systemd.services.upsdrv = {
+    startLimitIntervalSec = 0;
+    serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "30s";
+    };
+  };
+
   systemd.services.ups-bmc-watch = {
     description = "Force off / power on qgr1 workers around UPS outages";
     after = ["upsd.service" "upsdrv.service"];
