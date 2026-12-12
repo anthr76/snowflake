@@ -25,10 +25,6 @@
     proton-cachyos.inputs.nixpkgs.follows = "nixpkgs";
     nix-github-actions.url = "github:nix-community/nix-github-actions";
     nix-github-actions.inputs.nixpkgs.follows = "nixpkgs";
-    nix4vscode = {
-      url = "github:nix-community/nix4vscode";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
     firefox-addons = {
       url = "gitlab:rycee/nur-expressions?dir=pkgs/firefox-addons";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -68,7 +64,6 @@
     self,
     disko,
     gomod2nix,
-    nix4vscode,
     nix-darwin,
     nixpkgs,
     home-manager,
@@ -94,7 +89,6 @@
           config.allowUnfree = true;
           overlays = [
             gomod2nix.overlays.default
-            nix4vscode.overlays.forVscode
             inputs.go-overlay.overlays.default
           ];
         }
