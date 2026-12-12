@@ -41,7 +41,6 @@ This is a comprehensive Nix flake repository containing NixOS system configurati
 - `secrets/` - SOPS-encrypted secrets
 
 ### Key Hosts
-- `f80` - Desktop machine with gaming/desktop personalities
 - `bkp1` - Server/workstation machine
 - `fw1-*` - Network infrastructure (routers)
 

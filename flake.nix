@@ -159,14 +159,6 @@
           inputs.nixos-facter-modules.nixosModules.facter
         ];
       };
-      "f80" = lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        modules = [
-          ./nixos/hosts/f80
-          nix-flatpak.nixosModules.nix-flatpak
-          inputs.nixos-facter-modules.nixosModules.facter
-        ];
-      };
       "fw1-nwk3" = lib.nixosSystem {
         specialArgs = {inherit inputs outputs;};
         modules = [
@@ -242,15 +234,6 @@
           inputs.direnv-instant.homeModules.direnv-instant
         ];
       };
-      "anthony@f80" = lib.homeManagerConfiguration {
-        pkgs = pkgsFor.x86_64-linux;
-        extraSpecialArgs = {inherit inputs outputs;};
-        modules = [
-          catppuccin.homeModules.catppuccin
-          inputs.direnv-instant.homeModules.direnv-instant
-          ./home-manager/hosts/f80.nix
-        ];
-      };
       "anthony@generic" = lib.homeManagerConfiguration {
         pkgs = pkgsFor.x86_64-linux;
         extraSpecialArgs = {inherit inputs outputs;};
@@ -300,7 +283,6 @@
         # Explicitly list Linux home configs to avoid evaluating darwin configs
         linuxHomeConfigs = {
           "anthony@bkp1" = self.homeConfigurations."anthony@bkp1";
-          "anthony@f80" = self.homeConfigurations."anthony@f80";
           "anthony@generic" = self.homeConfigurations."anthony@generic";
         };
         homeSet = withPrefix "home-" (

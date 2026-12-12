@@ -35,7 +35,6 @@
   };
 
   home.file.".ssh/lattice_tpm2.pub".text = builtins.readFile ./lattice_tpm2.pub;
-  home.file.".ssh/f80_tpm2.pub".text = builtins.readFile ./f80_tpm2.pub;
   home.file.".ssh/yubi.pub".text = builtins.readFile ./yubi.pub;
 
   # Trust every key we sign with so `git log --show-signature` can verify locally.
@@ -47,7 +46,7 @@
     lib.concatMapStrings (pub: signer pub + "\n") [
       ./yubi.pub
       ./lattice_tpm2.pub
-      ./f80_tpm2.pub
+      ./f80_tpm2.pub # wiped; kept to verify old signatures
       ./mbp.pub
       ./studio.pub
     ];
