@@ -62,10 +62,6 @@
     go-overlay.url = "github:purpleclay/go-overlay";
     go-overlay.inputs.nixpkgs.follows = "nixpkgs";
     flox.url = "github:flox/flox/latest";
-    hermes-agent.url = "github:nousresearch/hermes-agent";
-    # Use hermes's own locked nixpkgs until nousresearch/hermes-agent#154275
-    # is fixed: its patchelf patch targets 0.19.2, nixpkgs reverted to 0.15.2.
-    hermes-agent.inputs.home-manager.follows = "home-manager";
   };
 
   outputs = {
