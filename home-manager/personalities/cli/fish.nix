@@ -30,6 +30,7 @@ in {
   programs.atuin = {
     enable = true;
     enableFishIntegration = true;
+    daemon.enable = true;
     flags = ["--disable-up-arrow"];
     settings = {
       auto_sync = true;
@@ -38,6 +39,8 @@ in {
       search_mode = "fuzzy";
       filter_mode_shell_up_key_binding = "directory";
       style = "compact";
+      # Capture agent sessions for `atuin threads`, `atuin resume`, and MCP.
+      threads.enabled = true;
     };
   };
   catppuccin.atuin.enable = true;
