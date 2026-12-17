@@ -15,7 +15,6 @@
     raycast
     maccy
     betterdisplay
-    secretive
     container
   ];
   targets.darwin.copyApps.enable = true;
