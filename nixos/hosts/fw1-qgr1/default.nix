@@ -24,6 +24,28 @@
   boot.extraModulePackages = [];
   hardware.cpu.intel.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
 
+  # WAN is an active-backup bond named `wan` (the router module's default
+  # wanInterface, so dhcpcd/NAT/firewall and the Grafana `device="wan"` panels
+  # are unchanged). Members (renamed in udevRules below):
+  #   wansfp    X553 SFP+ + 10GBASE-T module, 10G: preferred whenever it has link
+  #   wancopper I226-V RJ45, 2.5G max: the original WAN port, now the fallback
+  # Only one member carries traffic; miimon notices a cable move within ~100 ms,
+  # so the ONT cable can be moved either way with no config change. The bond
+  # keeps wancopper's MAC so the ISP sees the same device (same DHCP lease and
+  # public IP). Keep it after the 5 Gbit cutover: if the copper SFP+ module
+  # dies, moving the cable back to wancopper is the whole fix.
+  networking.bonds.wan = {
+    interfaces = ["wancopper" "wansfp"];
+    driverOptions = {
+      mode = "active-backup";
+      miimon = "100";
+      primary = "wansfp";
+      primary_reselect = "always";
+      fail_over_mac = "none";
+    };
+  };
+  networking.interfaces.wan.macAddress = "20:7c:14:f8:4a:d4";
+
   # Router observability for the qgr1 cluster (Grafana "qgr1 Network / Router"),
   # not Grafana Cloud: the cluster scrapes the exporters over vlan8 (trusted)
   # and receives logs and flows on its LoadBalancer IPs. Router.nix turns on
@@ -57,13 +79,17 @@
       enable = true;
       controllerAddress = "10.45.0.6";
     };
+    # DRIVERS=="?*" limits these to physical NICs: the `wan` bond carries
+    # wancopper's MAC and the vlanN interfaces carry lan's, and neither may be
+    # renamed by them.
     udevRules = ''
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d5", NAME="lan"
+      SUBSYSTEM=="net", ACTION=="add", DRIVERS=="?*", ATTR{address}=="20:7c:14:f8:4a:d5", NAME="lan"
       # The original WAN port (20:7c:14:f8:4a:d0) is blown; WAN moved to the
       # spare port next to lan. Keep the dead port renamed so it never claims "wan".
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d4", NAME="wan"
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wandead"
-      SUBSYSTEM=="net", ACTION=="add", ATTR{address}=="20:7c:14:f8:4a:d1", NAME="oob"
+      SUBSYSTEM=="net", ACTION=="add", DRIVERS=="?*", ATTR{address}=="20:7c:14:f8:4a:d4", NAME="wancopper"
+      SUBSYSTEM=="net", ACTION=="add", DRIVERS=="?*", ATTR{address}=="20:7c:14:f8:4a:d6", NAME="wansfp"
+      SUBSYSTEM=="net", ACTION=="add", DRIVERS=="?*", ATTR{address}=="20:7c:14:f8:4a:d0", NAME="wandead"
+      SUBSYSTEM=="net", ACTION=="add", DRIVERS=="?*", ATTR{address}=="20:7c:14:f8:4a:d1", NAME="oob"
     '';
     enableLan = true;
     lanInterface = "lan";
