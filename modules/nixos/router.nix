@@ -2074,12 +2074,19 @@ in {
       };
       script = ''
         wan=${escapeShellArg cfg.wanInterface}
-        # Belt and braces: only judge a boot that is still on trial.
+        # Belt and braces: only judge a boot that is still on trial. With
+        # tries = 1 systemd-boot has already used the only try by the time we
+        # run, so a trial boot reports "dirty" (no tries left); "indeterminate"
+        # is the same with tries > 1. "good"/"clean" mean already blessed or no
+        # counter; "bad" means everything else was bad too, so don't make it worse.
         state=$(${config.systemd.package}/lib/systemd/systemd-bless-boot status 2>/dev/null || true)
-        if [ "$state" != "indeterminate" ]; then
-          echo "boot assessment state is '$state', not on trial; nothing to check"
-          exit 0
-        fi
+        case "$state" in
+          indeterminate|dirty) echo "boot assessment state is '$state': trial boot, checking WAN" ;;
+          *)
+            echo "boot assessment state is '$state', not on trial; nothing to check"
+            exit 0
+            ;;
+        esac
 
         deadline=$(( $(date +%s) + ${toString cfg.wanBootCheck.timeout} ))
         why="not checked yet"
