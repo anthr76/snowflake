@@ -49,6 +49,9 @@
   services.router = {
     enable = true;
     domain = "qgr1.rabbito.tech";
+    # Remote site: deploy with `nixos-rebuild boot` + reboot; a generation whose
+    # first boot can't reach the internet over WAN rolls back on its own.
+    wanBootCheck.enable = true;
     dnsQueryLog.enable = true;
     unifiDiscovery = {
       enable = true;

@@ -531,6 +531,30 @@ in {
       example = ["192.168.14.0/24" "10.40.99.0/24"];
     };
 
+    wanBootCheck = {
+      enable = mkEnableOption ''
+        automatic rollback of generations that break the WAN. Turns on
+        systemd-boot boot counting with one try: a new generation's first boot
+        must get an address on the WAN and ping out within `timeout`, or the
+        router reboots and systemd-boot falls back to the previous generation.
+        Only that first (trial) boot is checked; later reboots of a generation
+        that passed never are, so an ISP outage can't cause a reboot loop.
+        Deploy with `nixos-rebuild boot` + reboot, not `switch`, to be covered.
+      '';
+
+      timeout = mkOption {
+        type = types.ints.positive;
+        default = 600;
+        description = "Seconds the trial boot gets to bring the WAN up before it is declared bad.";
+      };
+
+      pingTargets = mkOption {
+        type = types.listOf types.str;
+        default = ["1.1.1.1" "9.9.9.9" "8.8.8.8"];
+        description = "Any one answering (or the WAN default gateway) counts as WAN up.";
+      };
+    };
+
     qos = {
       enable = mkEnableOption "QoS/Traffic Shaping using CAKE";
 
@@ -2018,6 +2042,69 @@ in {
         ${optionalString cfg.enableLan ''
           iptables -t nat -A POSTROUTING -s ${cfg.lanSubnet} -o tailscale0 -j MASQUERADE
         ''}
+      '';
+    };
+
+    # Boot assessment: a new generation's first boot is on trial. systemd-boot
+    # pulls in systemd-bless-boot only when booting an entry that still has a
+    # counter; it requires boot-complete.target, which requires wan-boot-check.
+    # Pass -> entry blessed (counter dropped, never checked again). Fail ->
+    # reboot; the entry has no tries left, so systemd-boot boots the previous
+    # generation. Hangs are covered by the hardware watchdog (RuntimeWatchdogSec
+    # in personalities/server) and panic=10.
+    boot.loader.systemd-boot.bootCounting = mkIf cfg.wanBootCheck.enable {
+      enable = true;
+      tries = 1;
+    };
+    boot.kernelParams = mkIf cfg.wanBootCheck.enable ["panic=10"];
+
+    systemd.services.wan-boot-check = mkIf cfg.wanBootCheck.enable {
+      description = "Trial boot: verify the WAN comes up, else reboot into the previous generation";
+      requiredBy = ["boot-complete.target"];
+      before = ["boot-complete.target" "systemd-bless-boot.service"];
+      after = ["network.target"];
+      # Never run on `switch`: only a trial boot pulls boot-complete.target.
+      restartIfChanged = false;
+      path = [pkgs.iproute2 pkgs.iputils pkgs.coreutils pkgs.gawk config.systemd.package];
+      unitConfig.FailureAction = "reboot";
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        TimeoutStartSec = cfg.wanBootCheck.timeout + 120;
+      };
+      script = ''
+        wan=${escapeShellArg cfg.wanInterface}
+        # Belt and braces: only judge a boot that is still on trial.
+        state=$(${config.systemd.package}/lib/systemd/systemd-bless-boot status 2>/dev/null || true)
+        if [ "$state" != "indeterminate" ]; then
+          echo "boot assessment state is '$state', not on trial; nothing to check"
+          exit 0
+        fi
+
+        deadline=$(( $(date +%s) + ${toString cfg.wanBootCheck.timeout} ))
+        why="not checked yet"
+        while [ "$(date +%s)" -lt "$deadline" ]; do
+          if ! ip link show dev "$wan" >/dev/null 2>&1; then
+            why="interface $wan does not exist (config problem)"
+          elif ! ip link show dev "$wan" | grep -q LOWER_UP; then
+            why="$wan has no carrier (cable/port, or bond has no active member)"
+          elif [ -z "$(ip -4 -o addr show dev "$wan" scope global)" ]; then
+            why="$wan has no IPv4 address yet (DHCP)"
+          else
+            gw=$(ip -4 route show default dev "$wan" | awk '{print $3; exit}')
+            for t in $gw ${escapeShellArgs cfg.wanBootCheck.pingTargets}; do
+              if ping -q -c1 -W2 -I "$wan" "$t" >/dev/null 2>&1; then
+                echo "WAN up: $wan has $(ip -4 -o addr show dev "$wan" scope global | awk '{print $4}'), $t answered"
+                exit 0
+              fi
+            done
+            why="$wan has an address but nothing answered (gateway ''${gw:-none}, ${concatStringsSep " " cfg.wanBootCheck.pingTargets})"
+          fi
+          echo "waiting: $why"
+          sleep 10
+        done
+        echo "WAN did not come up within ${toString cfg.wanBootCheck.timeout}s: $why. Rebooting into the previous generation." >&2
+        exit 1
       '';
     };
 
