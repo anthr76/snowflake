@@ -1849,6 +1849,12 @@ in {
         # Improved error handling for DDNS
         request-expire yes;
         serial-query-rate 20;
+
+        # Forget "no such name" answers after a few seconds. Names under
+        # rabbito.tech that don't exist yet (a device not yet on DHCP) come
+        # back with Cloudflare's SOA, whose negative TTL is 30 minutes, so a
+        # lookup made too early otherwise stuck until the cache was flushed.
+        max-ncache-ttl 5;
       '';
 
       extraConfig = ''
@@ -1885,6 +1891,7 @@ in {
         ${concatStringsSep "\n" (mapAttrsToList (zone: config: ''
             zone "${zone}" {
                 type forward;
+                forward only;
                 forwarders { ${concatStringsSep "; " config.forwarders}; };
             };
           '')
