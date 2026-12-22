@@ -1891,7 +1891,11 @@ in {
         ${concatStringsSep "\n" (mapAttrsToList (zone: config: ''
             zone "${zone}" {
                 type forward;
-                forward only;
+                # Not `forward only`: for a name with no record of the asked
+                # type, UniFi's dnsmasq returns the parent zone's SOA
+                # (rabbito.tech), which BIND rejects as out of zone. `forward
+                # first` then falls back to the global forwarders, which answer
+                # it properly; max-ncache-ttl keeps that answer short-lived.
                 forwarders { ${concatStringsSep "; " config.forwarders}; };
             };
           '')
