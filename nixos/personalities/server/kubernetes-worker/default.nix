@@ -73,9 +73,13 @@
         "--privileged"
       ];
       volumes = [
-        # NixOS symlink resolution (etc -> etc/static -> nix store)
+        # Kubelet reads its config and resolv.conf straight from the store
+        # (see cmd and resolvConf). Do NOT go through /etc/kubernetes ->
+        # /etc/static: docker resolves the /etc/static symlink once at container
+        # start, pinning that generation's etc store path. Once GC removed it the
+        # mount went empty and every new pod sandbox failed with "open
+        # /etc/kubernetes/resolv.conf: no such file or directory" (2026-12-23).
         "/nix/store:/nix/store:ro"
-        "/etc/static:/etc/static:ro"
         "/etc/kubernetes:/etc/kubernetes:ro"
         "/var/lib/kubelet:/var/lib/kubelet:rshared"
         "/var/lib/kubernetes:/var/lib/kubernetes"
@@ -90,7 +94,7 @@
         "/var/log:/var/log"
       ];
       cmd = [
-        "--config=/etc/kubernetes/kubelet-config.yaml"
+        "--config=${config.environment.etc."kubernetes/kubelet-config.yaml".source}"
         "--bootstrap-kubeconfig=/var/lib/kubernetes/bootstrap-kubeconfig"
         "--kubeconfig=/var/lib/kubelet/kubeconfig"
         "--hostname-override=${config.networking.hostName}"
@@ -99,12 +103,9 @@
     };
   };
 
-  # Restart kubelet when its config changes (otherwise edits only apply at the
-  # next reboot). Safe on a switch: scuttle's stop gate skips the drain.
-  systemd.services.docker-kubelet.restartTriggers = [
-    config.environment.etc."kubernetes/kubelet-config.yaml".source
-    config.environment.etc."kubernetes/resolv.conf".source
-  ];
+  # Config changes restart kubelet on their own: the store paths are in cmd,
+  # so a new path changes the unit's start script. Safe on a switch: scuttle's
+  # stop gate skips the drain. The /etc/kubernetes copies are for humans only.
 
   # Resolver file handed to pods with dnsPolicy Default (CoreDNS forwards to
   # these nameservers) and used for the host part of every pod's search list.
@@ -174,7 +175,9 @@
     };
 
     clusterDNS = ["10.96.0.10"];
-    resolvConf = "/etc/kubernetes/resolv.conf";
+    # Store path, not /etc/kubernetes/resolv.conf: kubelet reopens this on
+    # every pod sandbox creation (see the volumes comment above).
+    resolvConf = "${config.environment.etc."kubernetes/resolv.conf".source}";
     clusterDomain = "cluster.local";
     containerRuntimeEndpoint = "unix:///run/containerd/containerd.sock";
 
