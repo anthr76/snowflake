@@ -11,5 +11,4 @@
   udpbroadcastrelay = pkgs.callPackage ./udpbroadcastrelay {};
   # TODO: Currently broken and unused.
   kotlin-debug-adapter = pkgs.callPackage ./kotlin-debug-adapter {};
-  scuttle = pkgs.callPackage ./scuttle {};
 }

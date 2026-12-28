@@ -112,8 +112,9 @@
   };
 
   # Config changes restart kubelet on their own: the store paths are in cmd,
-  # so a new path changes the unit's start script. Safe on a switch: scuttle's
-  # stop gate skips the drain. The /etc/kubernetes copies are for humans only.
+  # so a new path changes the unit's start script. Safe on a switch:
+  # containers keep running while kubelet restarts. The /etc/kubernetes copies
+  # are for humans only.
 
   # Resolver file handed to pods with dnsPolicy Default (CoreDNS forwards to
   # these nameservers) and used for the host part of every pod's search list.
@@ -177,6 +178,11 @@
     serverTLSBootstrap = true;
 
     cgroupDriver = "systemd";
+
+    # On shutdown or reboot kubelet stops ordinary pods first, then the
+    # system-critical ones (Ceph, CSI, Cilium) in the last 60s.
+    shutdownGracePeriod = "180s";
+    shutdownGracePeriodCriticalPods = "60s";
 
     featureGates = {
       RotateKubeletServerCertificate = true;
@@ -317,21 +323,9 @@
     '';
   };
 
-  services.scuttle = {
-    enable = true;
-    platform = null;
-    kubeconfigPath = "/var/lib/kubelet/kubeconfig";
-    nodeName = config.networking.hostName;
-    kubeletService = "docker-kubelet.service";
-    drain = true;
-    delete = true;
-    # Deleting the Node hands it a new podCIDR on re-registration; restart
-    # whatever the drain left behind (Cilium agent included) so it picks it up.
-    clearPodsOnDelete = true;
-    uncordon = true;
-
-    logLevel = "info";
-  };
+  # Let kubelet hold a shutdown long enough to stop its pods (see
+  # shutdownGracePeriod). logind caps the wait at 5s by default.
+  services.logind.settings.Login.InhibitDelayMaxSec = 210;
 
   environment.persistence."/persist" = {
     directories = [

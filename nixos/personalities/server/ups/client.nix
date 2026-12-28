@@ -2,14 +2,12 @@
 # by fw1). After 3 minutes on battery -- or immediately on low battery / forced
 # shutdown -- every worker powers itself off in a Ceph-safe order:
 #
-#   1. SIGKILL scuttle so it does NOT drain. With the whole cluster going down
-#      at once, PodDisruptionBudgets can never be satisfied and a drain would
-#      block for scuttle's drainTimeout.
-#   2. Stop kubelet so nothing gets restarted.
-#   3. Stop every pod except rook-ceph, then unmount all CephFS/RBD
+#   1. Stop kubelet so nothing gets restarted. This also drops its shutdown
+#      inhibitor, so the poweroff in step 3 is not held up by kubelet.
+#   2. Stop every pod except rook-ceph, then unmount all CephFS/RBD
 #      filesystems and unmap RBD devices. Every node does this at the same
 #      moment, so the OSDs and mons are still up and the unmounts succeed.
-#   4. Wait until ~90s after the start (all nodes done with step 3), then power
+#   3. Wait until ~90s after the start (all nodes done with step 2), then power
 #      off with a hard deadline: a hung stop job forces poweroff 90s later
 #      (~6:00 after the outage began).
 #
@@ -36,26 +34,23 @@
       start=$(date +%s)
       echo "UPS shutdown ($mode): releasing Ceph storage, then powering off"
 
-      # 1. Kill scuttle without letting it drain (it drains on SIGTERM).
-      systemctl kill --signal=SIGKILL scuttle.service || true
-
-      # 2. Stop kubelet so pods are not restarted.
+      # 1. Stop kubelet so pods are not restarted.
       timeout 90 systemctl stop docker-kubelet.service || true
 
-      # 3a. Stop every pod sandbox except rook-ceph (OSDs, mons, CSI).
+      # 2a. Stop every pod sandbox except rook-ceph (OSDs, mons, CSI).
       export CONTAINER_RUNTIME_ENDPOINT=unix:///run/containerd/containerd.sock
       crictl --timeout 60s pods -o json 2>/dev/null \
         | jq -r '.items[] | select(.metadata.namespace != "rook-ceph") | .id' \
         | xargs -r -P 16 -n 1 timeout 90 crictl --timeout 60s stopp || true
 
-      # 3b. Unmount CephFS and RBD-backed filesystems, deepest path first.
+      # 2b. Unmount CephFS and RBD-backed filesystems, deepest path first.
       awk '$3 == "ceph" || $1 ~ "^/dev/rbd" {print $2}' /proc/mounts | sort -r -u \
         | while read -r m; do
             m=$(printf '%b' "$m")
             timeout 30 umount "$m" || timeout 15 umount -f "$m" || umount -l "$m" || true
           done
 
-      # 3c. Unmap RBD devices (via sysfs; no ceph config needed).
+      # 2c. Unmap RBD devices (via sysfs; no ceph config needed).
       for dev in /sys/bus/rbd/devices/*; do
         [ -e "$dev" ] || continue
         id=$(basename "$dev")
@@ -64,7 +59,7 @@
       done
       echo "Ceph mounts left: $(awk '$3 == "ceph" || $1 ~ "^/dev/rbd"' /proc/mounts | wc -l)"
 
-      # 4. Give the other nodes time to finish step 3 before Ceph goes away.
+      # 3. Give the other nodes time to finish step 2 before Ceph goes away.
       wait_until=90
       [ "$mode" = urgent ] && wait_until=15
       elapsed=$(( $(date +%s) - start ))
@@ -149,10 +144,10 @@ in {
   '';
 
   # Never let a hung stop job (e.g. an unmount on a dead Ceph client) wedge a
-  # shutdown forever. Must exceed scuttle's worst case (wait for the drain lock,
-  # then drain) so normal maintenance reboots still drain fully.
+  # shutdown forever. On a normal reboot
+  # kubelet has already stopped the pods by the time these jobs start.
   systemd.targets = let
-    timeout = toString (config.services.scuttle.drainLock.waitTimeout + config.services.scuttle.drainTimeout + 300);
+    timeout = "600";
   in {
     poweroff.unitConfig = {
       JobTimeoutSec = timeout;
