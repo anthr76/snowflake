@@ -57,13 +57,13 @@
     # TODO: nix repl this.
     # Parsed Example 192.168.1.0/24
     cacheNetworks = [
-      # Vlan 8,10,99,100,101,lan NWK3
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 0).subnet
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 1).subnet
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 2).subnet
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 3).subnet
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 4).subnet
-      (builtins.elemAt outputs.nixosConfigurations.fw1-nwk3.config.services.kea.dhcp4.settings.subnet4 5).subnet
+      # NWK3 (UniFi): kubernetes, servers, management, iot, oob, lan
+      "192.168.17.0/24"
+      "192.168.16.0/24"
+      "10.40.99.0/24"
+      "192.168.13.0/24"
+      "10.10.10.0/24"
+      "192.168.14.0/24"
       # Vlan 8,10,99,100,101 NWK2
       (builtins.elemAt outputs.nixosConfigurations.fw1-nwk2.config.services.kea.dhcp4.settings.subnet4 0).subnet
       (builtins.elemAt outputs.nixosConfigurations.fw1-nwk2.config.services.kea.dhcp4.settings.subnet4 1).subnet

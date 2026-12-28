@@ -159,13 +159,6 @@
           inputs.nixos-facter-modules.nixosModules.facter
         ];
       };
-      "fw1-nwk3" = lib.nixosSystem {
-        specialArgs = {inherit inputs outputs;};
-        modules = [
-          ./nixos/hosts/fw1-nwk3
-          inputs.nixos-facter-modules.nixosModules.facter
-        ];
-      };
       "fw1-nwk2" = lib.nixosSystem {
         specialArgs = {inherit inputs outputs;};
         modules = [
