@@ -5,7 +5,15 @@
   inputs,
   ...
 }: {
-  imports = [../ups/client.nix];
+  imports = [
+    ../ups/client.nix
+    # Provides linuxPackages_cachyos-server and the nyx-cache substituter.
+    inputs.chaotic.nixosModules.default
+  ];
+
+  # Ceph needs Linux 7.0+ for aes256k CSI keys. 7.2+ also needs Cilium 1.20.2 or
+  # newer: older agents crash on startup (cilium/cilium#48016).
+  boot.kernelPackages = lib.mkForce pkgs.linuxPackages_cachyos-server;
 
   # Disk hygiene. Workers have one root filesystem shared by /nix, containerd
   # images and /var/lib/rook (Ceph mon data: Ceph warns below 30% free). Nightly
