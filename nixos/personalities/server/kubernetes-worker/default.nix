@@ -73,7 +73,7 @@
     backend = "docker";
     containers.kubelet = {
       # TODO: Build our own image
-      image = "ghcr.io/siderolabs/kubelet:v1.37.3";
+      image = "ghcr.io/siderolabs/kubelet:v1.37.4";
       autoStart = true;
       extraOptions = [
         "--network=host"
