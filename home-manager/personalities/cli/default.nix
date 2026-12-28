@@ -28,7 +28,6 @@
       openssl
       cfssl
       sops
-      devenv
       inputs.flox.packages.${pkgs.stdenv.hostPlatform.system}.default
     ]
     ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux (with pkgs; [

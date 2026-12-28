@@ -27,22 +27,5 @@
           | xargs attic push $cache
       '';
     };
-    devenv-build-push = {
-      description = "Build devenv shell and push its closure to an attic cache";
-      body = ''
-        if test (count $argv) -lt 1
-          echo "Usage: devenv-build-push <cache>"
-          echo "Example: devenv-build-push attic-prod:cache"
-          return 1
-        end
-        set -l cache $argv[1]
-
-        echo "Building devenv shell..."
-        devenv build; or return 1
-
-        echo "Pushing shell closure to $cache..."
-        attic push $cache .devenv/gc/shell
-      '';
-    };
   };
 }
