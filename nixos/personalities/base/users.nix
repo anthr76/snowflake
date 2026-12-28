@@ -17,7 +17,6 @@ in {
       hashedPasswordFile = config.sops.secrets.anthony-password.path;
       openssh.authorizedKeys.keys = [
         (builtins.readFile ../../../home-manager/users/anthony/yubi.pub)
-        (builtins.readFile ../../../home-manager/users/anthony/lattice_tpm2.pub)
         (builtins.readFile ../../../home-manager/users/anthony/studio.pub)
         (builtins.readFile ../../../home-manager/users/anthony/mbp.pub)
       ];

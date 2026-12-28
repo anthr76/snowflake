@@ -1,14 +1,29 @@
 {
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: [
-    "github>bjw-s/renovate-config",
-    "github>bjw-s/renovate-config:automerge-github-actions",
+    "github>home-operations/renovate-presets#12.0.0",
+    "github>anthr76/infra//.renovate/labels.json5",
+    ":timezone(Europe/Amsterdam)",
   ],
-  "nix": {
-    "enabled": true
+  dependencyDashboard: { title: "Renovate Dashboard" },
+  nix: {
+    enabled: true,
   },
-  "lockFileMaintenance": {
-    "enabled": true,
-    "automerge": true,
-    "schedule": ["before 6am every day"]
-  }
+  lockFileMaintenance: {
+    enabled: true,
+    automerge: true,
+    schedule: ["before 6am"],
+  },
+  packageRules: [
+    {
+      description: "Auto-merge trusted GitHub Actions",
+      matchManagers: ["github-actions"],
+      matchPackageNames: ["/^actions\\//"],
+      matchUpdateTypes: ["minor", "patch", "digest"],
+      automerge: true,
+      automergeType: "branch",
+      minimumReleaseAge: "1 minute",
+      ignoreTests: true,
+    },
+  ],
 }
