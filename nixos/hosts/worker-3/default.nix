@@ -10,6 +10,7 @@
     ../../personalities/base/impermanence.nix
     ../../personalities/server
     ../../personalities/server/kubernetes-worker
+    ../../personalities/server/kubernetes-worker/ryzen-tsc.nix
     ./disks.nix
   ];
 
